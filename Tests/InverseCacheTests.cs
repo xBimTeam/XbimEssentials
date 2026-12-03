@@ -1,4 +1,5 @@
-﻿using System;
+﻿using FluentAssertions;
+using System;
 using System.Linq;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Xbim.Common;
@@ -20,6 +21,27 @@ namespace Xbim.Essentials.Tests
             using (var models = new ModelFactory(_file))
             {
                 models.Do(CacheCreation);
+            }
+        }
+
+        /// <summary>
+        /// Once the inverse cache is disposed a transaction can start, even while the disposed cache object is
+        /// still alive (it used to block transactions until the garbage collector removed it)
+        /// </summary>
+        [TestMethod]
+        public void DisposedCacheAllowsTransactions()
+        {
+            using (var models = new ModelFactory(_file))
+            {
+                models.Do(model =>
+                {
+                    var cache = model.BeginInverseCaching();
+                    cache.Dispose();
+                    model.InverseCache.Should().BeNull();
+                    using (var txn = model.BeginTransaction("after the cache"))
+                        txn.Commit();
+                    GC.KeepAlive(cache);
+                });
             }
         }
 
