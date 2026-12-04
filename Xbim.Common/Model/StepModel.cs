@@ -345,7 +345,9 @@ namespace Xbim.Common.Model
             {
                 if (_cacheReference == null || !_cacheReference.IsAlive)
                     return null;
-                return _cacheReference.Target as IInverseCache;
+                // a disposed cache is over even if it hasn't been collected yet
+                var cache = _cacheReference.Target as IInverseCache;
+                return cache == null || cache.IsDisposed ? null : cache;
             }
             private set
             {
