@@ -81,6 +81,8 @@ namespace Xbim.Ifc
         /// <returns></returns>
         public override IModel Create(XbimSchemaVersion ifcVersion, string dbPath)
         {
+            if (dbPath.StorageType() == StorageType.Xbimp)
+                throw new NotSupportedException("The HeuristicModelProvider does not support XBIMP files.");
             var factory = GetFactory(ifcVersion);
             var model = EsentModel.CreateModel(factory, dbPath);
             return model;
@@ -94,6 +96,8 @@ namespace Xbim.Ifc
         /// <returns></returns>
         public override IModel Create(XbimSchemaVersion ifcVersion, XbimStoreType storageType)
         {
+            if (storageType == XbimStoreType.SqliteDatabase)
+                throw new NotSupportedException("The HeuristicModelProvider does not support SQLite models.");
             var factory = GetFactory(ifcVersion);
             if (storageType == XbimStoreType.EsentDatabase)
             {
@@ -131,6 +135,8 @@ namespace Xbim.Ifc
             {
                 return XbimSchemaVersion.Unsupported;
             }
+            if (storageType == StorageType.Xbimp)
+                throw new NotSupportedException("The HeuristicModelProvider does not support XBIMP files.");
             if (storageType != StorageType.Xbim)
             {
                 return MemoryModel.GetSchemaVersion(modelPath);
@@ -295,6 +301,8 @@ namespace Xbim.Ifc
         {
             var storageType = path.StorageType();
 
+            if (storageType == StorageType.Xbimp)
+                throw new NotSupportedException("The HeuristicModelProvider does not support XBIMP files.");
             if (storageType == StorageType.Xbim) //open the XbimFile
             {
                 if(!IsEsentSupported())
@@ -355,6 +363,8 @@ namespace Xbim.Ifc
         /// <param name="progDelegate"></param>
         public override void Persist(IModel model, string fileName, ReportProgressDelegate progDelegate = null)
         {
+            if (fileName.StorageType() == StorageType.Xbimp)
+                throw new NotSupportedException("The HeuristicModelProvider does not support XBIMP files.");
             if (model is EsentModel esentModel)
             {
                 var fullSourcePath = Path.GetFullPath(esentModel.DatabaseName);

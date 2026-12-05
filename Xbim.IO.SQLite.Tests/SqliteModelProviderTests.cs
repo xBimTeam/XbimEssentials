@@ -100,7 +100,7 @@ namespace Xbim.IO.SQLite.Tests
                 using (var fileModel = (SqliteModel)provider.Open(path, XbimSchemaVersion.Ifc4))
                     fileModel.Instances.OfType<IfcWall>().Single().Name.ToString().Should().Be("wall");
                 using var input = File.OpenRead(path);
-                using var restored = (SqliteModel)provider.Open(input, StorageType.Xbim, XbimSchemaVersion.Ifc4, XbimModelType.MemoryModel);
+                using var restored = (SqliteModel)provider.Open(input, StorageType.Xbimp, XbimSchemaVersion.Ifc4, XbimModelType.MemoryModel);
                 restored.Instances.OfType<IfcWall>().Single().Name.ToString().Should().Be("wall");
                 Action write = () => { using var transaction = restored.BeginTransaction(); restored.Instances.New<IfcWall>(); transaction.Commit(); };
                 write.Should().Throw<SqliteException>().Which.SqliteErrorCode.Should().Be(8);

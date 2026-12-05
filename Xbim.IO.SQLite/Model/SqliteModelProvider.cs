@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Xbim.Common;
 using Xbim.Common.Step21;
 using Xbim.IO.Memory;
@@ -9,6 +10,8 @@ using Xbim.IO.Memory;
 namespace Xbim.IO.SQLite
 {
     /// <summary>A model provider backed by SQLite, independent of the ESENT database format.</summary>
+    /// <remarks>For stream imports, EsentModel is retained as a compatibility alias for a temporary SQLite model;
+    /// new callers should use SqliteModel. XBIMP database streams are read-only.</remarks>
     public class SqliteModelProvider : BaseModelProvider
     {
         public override StoreCapabilities Capabilities => new StoreCapabilities(isTransient: false, supportsTransactions: true);
@@ -36,7 +39,7 @@ namespace Xbim.IO.SQLite
         public override IModel Create(XbimSchemaVersion ifcVersion, XbimStoreType storageType)
         {
             ValidateSchema(ifcVersion);
-            if (storageType != XbimStoreType.InMemoryModel && storageType != XbimStoreType.EsentDatabase)
+            if (storageType != XbimStoreType.InMemoryModel && storageType != XbimStoreType.SqliteDatabase)
                 throw new ArgumentOutOfRangeException(nameof(storageType));
             var model = NewModel();
             try
@@ -118,7 +121,7 @@ namespace Xbim.IO.SQLite
             }
             var type = IsStepPath(path) ? StorageType.Ifc : IsZipPath(path) ? StorageType.Zip : StorageType.Invalid;
             using var stream = File.OpenRead(path);
-            return Open(stream, type, schema, XbimModelType.EsentModel, accessMode, progDelegate, codePageOverride);
+            return Open(stream, type, schema, XbimModelType.SqliteModel, accessMode, progDelegate, codePageOverride);
         }
 
         public override IModel Open(Stream stream, StorageType dataType, XbimSchemaVersion schema, XbimModelType modelType,
@@ -126,17 +129,17 @@ namespace Xbim.IO.SQLite
         {
             if (stream == null) throw new ArgumentNullException(nameof(stream));
             ValidateOptions(accessMode, codePageOverride);
-            if (modelType != XbimModelType.MemoryModel && modelType != XbimModelType.EsentModel)
+            if (modelType != XbimModelType.MemoryModel && modelType != XbimModelType.EsentModel && modelType != XbimModelType.SqliteModel)
                 throw new ArgumentOutOfRangeException(nameof(modelType));
             if (dataType != StorageType.Ifc && dataType != StorageType.Stp && dataType != StorageType.IfcZip &&
-                dataType != StorageType.StpZip && dataType != StorageType.Zip && dataType != StorageType.Xbim)
+                dataType != StorageType.StpZip && dataType != StorageType.Zip && dataType != StorageType.Xbimp)
                 throw new NotSupportedException($"Unsupported model format: {dataType}");
-            if (dataType == StorageType.Xbim && accessMode != XbimDBAccess.Read)
+            if (dataType == StorageType.Xbimp && accessMode != XbimDBAccess.Read)
                 throw new NotSupportedException("SQLite database images can only be opened read-only from streams.");
             var model = NewModel();
             try
             {
-                if (dataType == StorageType.Xbim)
+                if (dataType == StorageType.Xbimp)
                     model.OpenReadOnly(stream).GetAwaiter().GetResult();
                 else
                 {
@@ -172,11 +175,7 @@ namespace Xbim.IO.SQLite
             if (!sqlite.IsReadOnly) sqlite.PersistHeader();
             var location = sqlite.DatabaseLocation;
             if (!string.IsNullOrEmpty(location) && string.Equals(Path.GetFullPath(location), Path.GetFullPath(fileName),
-#if NETCOREAPP
-                OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
-#else
-                StringComparison.OrdinalIgnoreCase))
-#endif
+                RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             {
                 progDelegate?.Invoke(100, null);
                 return;

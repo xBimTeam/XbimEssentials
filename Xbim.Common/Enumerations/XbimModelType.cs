@@ -6,6 +6,8 @@
     public enum XbimModelType: byte
     {
         EsentModel,
-        MemoryModel
+        MemoryModel,
+        /// <summary>A temporary SQLite-backed model.</summary>
+        SqliteModel
     }
 }

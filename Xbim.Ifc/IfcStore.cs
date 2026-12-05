@@ -28,7 +28,7 @@ namespace Xbim.Ifc
     /// The <see cref="IfcStore"/> is the main entry point for working with Model files of any format.
     /// 
     /// IfcStore handles opening, parsing, export, and (optionally persistence) of Ifc files in any format,
-    /// as well as accessing internal XBIM formats (such as *.xbim) files. 
+    /// as well as accessing internal XBIM formats (*.xbim and *.xbimp). 
     /// </summary>
     /// <remarks>
     /// <para>
@@ -37,15 +37,19 @@ namespace Xbim.Ifc
     /// </para>
     /// <para>
     /// IMPORTANT: The exact IModel implementation used depends on the <see cref="IModelProvider"/> resolved. EsentModel
-    /// is only supported on Windows operating systems, so you may need to provide an alternative (SqlLite etc)
+    /// is only supported on Windows operating systems, so you may need to provide an alternative (SQLite etc)
     /// through the configuration system.
     /// </para>
     /// <para>
-    /// You can define the Model Provider used through the internal Services Collection at application startup:
+    /// You can define the Model Provider used through the internal Services Collection before it is built.
+    /// For example, to use SQLite for portable .xbimp models:
     /// </para>
     /// <code>
-    /// XbimServices.Current.ConfigureServices(s =&gt; s.AddXbimToolkit(opt =&gt; opt.UseModelProvider&lt;MyCustomProvider&gt;()));
+    /// XbimServices.Current.ConfigureServices(s =&gt; s.AddXbimToolkit(opt =&gt; opt.AddSqliteModel()));
     /// </code>
+    /// <para>AddSqliteModel does not replace a provider that is already registered. SQLite supports
+    /// .NET Standard 2.0 (including compatible .NET Framework applications) and supported .NET versions.</para>
+    /// <para>The SQLite provider supports .xbimp files, not ESENT .xbim files. SQLite database streams are read-only.</para>
     /// 
     /// </remarks>
     public class IfcStore : IModel, IDisposable, IFederatedModel, IEquatable<IModel>
@@ -223,9 +227,9 @@ namespace Xbim.Ifc
         /// If the input is a FileStream, be aware this method may call <see cref="Stream.Close"/> on it to keep exclusive access.
         /// </summary>
         /// <param name="stream">Stream of data</param>
-        /// <param name="dataType">Type of data (*.ifc, *.ifcxml, *.ifczip)</param>
+        /// <param name="dataType">Type of data (*.ifc, *.ifcxml, *.ifczip or *.xbimp)</param>
         /// <param name="schema">IFC schema. Non IFC schemas are not supported by this class.</param>
-        /// <param name="modelType">Type of model to be used. You can choose between EsentModel and MemoryModel</param>
+        /// <param name="modelType">Type of model to use, subject to the configured provider's capabilities.</param>
         /// <param name="editorDetails">Optional details. You should always pass these if you are going to change the data.</param>
         /// <param name="accessMode">Access mode to the stream. This is only important if you choose EsentModel. MemoryModel is completely in memory so this is not relevant</param>
         /// <param name="progDelegate">Progress reporting delegate</param>
@@ -254,8 +258,8 @@ namespace Xbim.Ifc
         /// If the input is a FileStream, be aware this method may call <see cref="Stream.Close"/> on it to keep exclusive access.
         /// </summary>
         /// <param name="stream">Stream of data</param>
-        /// <param name="dataType">Type of data (*.ifc, *.ifcxml, *.ifczip)</param>
-        /// <param name="modelType">Type of model to be used. You can choose between EsentModel and MemoryModel</param>
+        /// <param name="dataType">Type of data (*.ifc, *.ifcxml, *.ifczip or *.xbimp)</param>
+        /// <param name="modelType">Type of model to use, subject to the configured provider's capabilities.</param>
         /// <param name="editorDetails">Optional details. You should always pass these if you are going to change the data.</param>
         /// <param name="accessMode">Access mode to the stream. This is only important if you choose EsentModel. MemoryModel is completely in memory so this is not relevant</param>
         /// <param name="progDelegate">Progress reporting delegate</param>
@@ -267,6 +271,9 @@ namespace Xbim.Ifc
         public static IfcStore Open(Stream stream, StorageType dataType, XbimModelType modelType, XbimEditorCredentials editorDetails = null,
             XbimDBAccess accessMode = XbimDBAccess.Read, ReportProgressDelegate progDelegate = null, int codePageOverride = -1, int streamBufferSize = 4096 * 2)
         {
+            if (dataType == StorageType.Xbimp)
+                return OpenModelStream(stream, dataType, modelType, editorDetails, accessMode, progDelegate, codePageOverride, XbimSchemaVersion.Unsupported);
+
             if (stream.CanSeek)
             {
                 XbimSchemaVersion schema = InferPayloadFromSchema(stream);
@@ -313,9 +320,9 @@ namespace Xbim.Ifc
         }
 
         /// <summary>
-        /// Opens an IFC file, Ifcxml, IfcZip, xbim from a file path
+        /// Opens an IFC, Ifcxml, IfcZip, XBIM or XBIMP file using the configured provider.
         /// </summary>
-        /// <param name="path">the file name of the ifc, ifczip, ifcxml or xbim file to be opened</param>
+        /// <param name="path">The model file to open.</param>
         /// <param name="editorDetails">This is only required if the store is opened for editing</param>
         /// <param name="ifcDatabaseSizeThreshHold">Expressed in MB. If not defined the DefaultIfcDatabaseSizeThreshHold is used, 
         /// IFC files below this size will be opened in memory, above this size a database will be created. If -1 is specified an in memory model will be 
@@ -671,6 +678,11 @@ namespace Xbim.Ifc
                     extension = ".xbim";
                     actualFormat = StorageType.Xbim;
                 }
+                else if (format.Value.HasFlag(StorageType.Xbimp))
+                {
+                    extension = ".xbimp";
+                    actualFormat = StorageType.Xbimp;
+                }
             }
             else
             {
@@ -683,6 +695,8 @@ namespace Xbim.Ifc
                     actualFormat = StorageType.IfcXml;
                 else if (extension == ".xbim")
                     actualFormat = StorageType.Xbim;
+                else if (extension == ".xbimp")
+                    actualFormat = StorageType.Xbimp;
                 else if (extension == ".ifc")
                     actualFormat = StorageType.Ifc; //the default
                 else
@@ -704,7 +718,7 @@ namespace Xbim.Ifc
         private void SaveAs(string destinationFileName, StorageType requiredFormat, ReportProgressDelegate progDelegate)
         {
             FileName = destinationFileName;
-            if (requiredFormat.HasFlag(StorageType.Xbim)) //special case for xbim
+            if (requiredFormat.HasFlag(StorageType.Xbim) || requiredFormat.HasFlag(StorageType.Xbimp))
             {
                 ModelProvider.Persist(Model, destinationFileName, progDelegate);
             }

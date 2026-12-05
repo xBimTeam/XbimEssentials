@@ -436,11 +436,12 @@ namespace Xbim.IO.SQLite
                 DeleteNode(id);
             }
 
-            foreach (var (id, entity) in InstancesInternal.ModCache)
+            foreach (var entry in InstancesInternal.ModCache)
             {
+                var entity = entry.Value;
                 var sw = new StringWriter();
                 Part21Writer.WriteEntity(entity, sw, Metadata, null, false);
-                UpsertNode(id, Metadata.ExpressTypeId(entity), sw.ToString());
+                UpsertNode(entry.Key, Metadata.ExpressTypeId(entity), sw.ToString());
             }
             UpsertSetting(LAST_LABEL_KEY, LastLabel.ToString());
             if (PersistHeaderOnCommit)
@@ -516,14 +517,11 @@ namespace Xbim.IO.SQLite
                 else if (toActivate.Count > 1)
                     Activate(toActivate, localCache);
 
-                level = level.SelectMany(e =>
+                level = new HashSet<IPersistEntity>(level.SelectMany(e =>
                 {
                     //all non-abstract types from the schema should implement this interface if they reference other entities
                     return e is not IContainsEntityReferences refEntities ? Enumerable.Empty<IPersistEntity>() : refEntities.References;
-                })
-                    // IPersist entities implement equality comparer based on entity label, but that might leave objects
-                    // not activated, which is not what we want here.
-                    .ToHashSet(EqualityComparer<IPersistEntity>.Default);
+                }), EqualityComparer<IPersistEntity>.Default);
             }
             return true;
         }

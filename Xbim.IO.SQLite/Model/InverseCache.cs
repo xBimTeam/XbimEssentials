@@ -99,7 +99,11 @@ namespace Xbim.IO.SQLite
                 Property = property;
             }
 
+#if NET8_0_OR_GREATER
             public override bool Equals([NotNullWhen(true)] object obj)
+#else
+            public override bool Equals(object obj)
+#endif
             {
                 if (obj == null) return false;
                 if (obj is not Relation rel) return false;

@@ -21,6 +21,7 @@
     <ProjectReference Include="..\Xbim.Ifc4\Xbim.Ifc4.csproj" />
     <ProjectReference Include="..\Xbim.IO.Esent\Xbim.IO.Esent.csproj" />
     <ProjectReference Include="..\Xbim.IO.MemoryModel\Xbim.IO.MemoryModel.csproj" />
+    <ProjectReference Include="..\Xbim.IO.SQLite\Xbim.IO.SQLite.csproj" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\xbim-toolkit-icon.png" Pack="True" PackagePath="\" />

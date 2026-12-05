@@ -49,6 +49,8 @@ namespace Xbim.IO.Esent
 
         public override IModel Create(XbimSchemaVersion ifcVersion, string dbPath)
         {
+            if (dbPath.StorageType() == StorageType.Xbimp)
+                throw new NotSupportedException("The EsentModelProvider does not support XBIMP files.");
             var factory = GetFactory(ifcVersion);
             return EsentModel.CreateModel(factory, dbPath, _esentOptions.CurrentValue);
         }
@@ -81,6 +83,8 @@ namespace Xbim.IO.Esent
             {
                 return XbimSchemaVersion.Unsupported;
             }
+            if (storageType == StorageType.Xbimp)
+                throw new NotSupportedException("The EsentModelProvider does not support XBIMP files.");
             if (storageType != StorageType.Xbim)
             {
                 return Memory.MemoryModel.GetSchemaVersion(modelPath);
@@ -192,6 +196,8 @@ namespace Xbim.IO.Esent
         {
             var storageType = path.StorageType();
 
+            if (storageType == StorageType.Xbimp)
+                throw new NotSupportedException("The EsentModelProvider does not support XBIMP files.");
             if (storageType == StorageType.Xbim) //open the XbimFile
             {
                 var model = CreateEsentModel(schemaVersion, codePageOverride);
@@ -215,6 +221,8 @@ namespace Xbim.IO.Esent
 
         public override void Persist(IModel model, string fileName, ReportProgressDelegate progDelegate = null)
         {
+            if (fileName.StorageType() == StorageType.Xbimp)
+                throw new NotSupportedException("The EsentModelProvider does not support XBIMP files.");
             if (model is EsentModel esentModel)
             {
                 var fullSourcePath = Path.GetFullPath(esentModel.DatabaseName);

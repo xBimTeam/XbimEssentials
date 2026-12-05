@@ -652,7 +652,7 @@ namespace Xbim.IO.SQLite
             // collect all the data in strides
             var data = new Dictionary<int, (long size, List<int> references)>();
             var scanner = new Xbim.IO.Parser.Scanner();
-            var toProcess = ids.ToHashSet();
+            var toProcess = new HashSet<int>(ids);
             while (toProcess.Any())
             {
                 var nextProcess = new List<int>();
@@ -666,30 +666,27 @@ namespace Xbim.IO.SQLite
                     data.Add(node.Id, (size, references));
                 }
 
-                toProcess = nextProcess
-                    .Where(id => !data.ContainsKey(id))
-                    .ToHashSet();
+                toProcess = new HashSet<int>(nextProcess.Where(id => !data.ContainsKey(id)));
             }
 
             // sum all the data in strides
             var results = ids.Distinct().ToDictionary(id => id, id => 0L);
-            foreach (var result in results)
+            foreach (var id in results.Keys.ToList())
             {
-                var (size, references) = data[result.Key];
-                var toCount = references.ToHashSet();
-                var counted = new HashSet<int> { result.Key };
+                var (size, references) = data[id];
+                var toCount = new HashSet<int>(references);
+                var counted = new HashSet<int> { id };
                 while (toCount.Any())
                 {
-                    var records = toCount.Select(id => data[id]).ToList();
+                    var records = toCount.Select(reference => data[reference]).ToList();
                     size += records.Sum(r => r.size);
 
                     foreach (var r in toCount) counted.Add(r);
-                    toCount = records.SelectMany(r => r.references)
-                        .Where(r => !counted.Contains(r))
-                        .ToHashSet();
+                    toCount = new HashSet<int>(records.SelectMany(r => r.references)
+                        .Where(r => !counted.Contains(r)));
                 }
 
-                results[result.Key] = size;
+                results[id] = size;
             }
 
             return results;
