@@ -1,0 +1,31 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [CoordinationView]','RevitIdentifiers [VersionGUID: fa9f7ffc-4bd1-410d-b111-7e7e2fe5f9bb, NumberOfSaves: 42]','CoordinateReference [CoordinateBase: Shared Coordinates, ProjectSite: Default Site]'),'2;1');
+FILE_NAME('Test standardu4x3.ifc','2024-08-08T08:53:56+01:00',('Tom\X\E1\X2\0161\X0\','tomas.kuco@corwin.sk'),('Corwin'),'ODA SDAI 24.11','Autodesk Revit 25.0.2.419 (ENU) - IFC 25.0.2.419','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+
+DATA;
+#1=IFCORGANIZATION($,'Autodesk Revit 2025 (ENU)',$,$,$);
+#2=IFCAPPLICATION(#1,'2025','Autodesk Revit 2025 (ENU)','Revit');
+#3=IFCCARTESIANPOINT((0.,0.,0.));
+#4=IFCCARTESIANPOINT((0.,0.));
+#5=IFCDIRECTION((1.,0.,0.));
+#6=IFCDIRECTION((-1.,0.,0.));
+#7=IFCDIRECTION((0.,1.,0.));
+#8=IFCDIRECTION((0.,-1.,0.));
+#9=IFCDIRECTION((0.,0.,1.));
+#10=IFCDIRECTION((0.,0.,-1.));
+#11=IFCDIRECTION((1.,0.));
+#12=IFCDIRECTION((-1.,0.));
+#13=IFCDIRECTION((0.,1.));
+#14=IFCDIRECTION((0.,-1.));
+#15=IFCTELECOMADDRESS($,$,$,$,$,$,('tomas.kuco@corwin.sk'),$,$);
+#16=IFCPERSON($,'','Tom\X\E1\X2\0161\X0\',$,$,$,$,(#15));
+#17=IFCORGANIZATION($,'Corwin SK a.s.','think green, build greenest',$,$);
+#18=IFCPERSONANDORGANIZATION(#16,#17,$);
+#19=IFCOWNERHISTORY(#18,#2,$,.NOCHANGE.,$,$,$,1720514586);
+#382=IFCDEEPFOUNDATION('1oU3RUSTrEwAySLoYuEn_S',#19,'Basic Wall:FW_RFC_600:1676422',$,'Basic Wall:FW_RFC_600',$,$,'1676422');
+ENDSEC;
+
+END-ISO-10303-21;

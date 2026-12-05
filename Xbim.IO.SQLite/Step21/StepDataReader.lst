@@ -1,0 +1,70 @@
+/*
+=============================================================================
+NFSA Summary for input file <StepDataReader.lex>
+=============================================================================
+Total NFSA states = 1257
+Number of Start Conditions = 1
+Start condition INITIAL:
+  number of patterns = 21, number of nfsa states = 186, accept states = 21
+=============================================================================
+GPLEX: NFSA built.    5 msec
+=============================================================================
+GPLEX: DFSA built.   50 msec
+=============================================================================
+GPLEX: DFSA minimized.   10 msec
+=============================================================================
+GPLEX: Shortest strings found.    1 msec
+=============================================================================
+DFSA Summary
+=============================================================================
+Number of dfsa instances = 1
+Start condition INITIAL:
+  number of dfsa states = 90, number of accept states = 46
+=============================================================================
+GPLEX: C# file emitted.   17 msec
+=============================================================================
+GPLEX Summary
+=============================================================================
+Total number of states = 69, total accept states = 35, backup states = 12
+Original state number was 91, minimized machine has 69 states
+- Redundant row compression 20.29%, 14,080 entries Vs 17,664
+
+Backup state report --- 
+In <0>, after "+." automaton could accept "[\-\+\.0-9][\.0-9]+" in state 15
+--- after ''E'' automaton is in a non-accept state and might need to backup
+
+In <0>, after ".0" automaton could accept "[\-\+\.0-9][\.0-9]+" in state 20
+--- after ''A'' automaton is in a non-accept state and might need to backup
+
+In <0>, after ".0E0" automaton could accept "[\-\+\.0-9][\.0-9]+E[\-\+0-9][0-9]*" in state 24
+--- after ''A'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "+0" automaton could accept "[\-\+0-9][0-9]*" in state 25
+--- after ''E'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "''" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 26
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n\\'" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 27
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n\n\\\\'" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 28
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n\n\n\\''" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 29
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n\n\n\\'''" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 30
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n\n\n\\'" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 31
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n\n'" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 32
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+In <0>, after "'\n'" automaton could accept "[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']" in state 33
+--- after ''\0'' automaton is in a non-accept state and might need to backup
+
+=============================================================================
+ */

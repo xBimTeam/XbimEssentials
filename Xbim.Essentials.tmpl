@@ -11,26 +11,26 @@
 		<iconUrl>https://avatars1.githubusercontent.com/u/2284875?v=3&amp;s=240</iconUrl>
 		<requireLicenseAcceptance>true</requireLicenseAcceptance>
 		<description>
-			xBIM Essentials provides support for IFC2x2, IFC2x3, IFC4 Addendum 2 and IFC Alignment (IFC4x1).
+			xBIM Essentials provides support for IFC2x3, IFC4 Addendum 2 and IFC4x3 Schemas
 			xBIM can open, create or modify any IFC file format, including XML, STEP21 and IFCZIP formats.
 			All programmatic access to IFC Entities is through a single interface, allowing one code base to work with all IFC formats and schemas.
-			Ifc4 is the default interface future proofing your development work.
 		</description>
 		<summary>The main package for xBIM toolkit base libraries for working with IFC data.</summary>
 		<releaseNotes>
-			Support for Net10 added
+			Support for SQLite model storage and access.
 		</releaseNotes>
 		<language>en-GB</language>
-		<tags>BIM IFC IfcXml IfcZip Ifc4  COBie .Net XBIM WexBIM BuildingSmart</tags>
+		<tags>BIM IFC IfcXml IfcZip Ifc4 COBie .Net XBIM WexBIM BuildingSmart</tags>
 		<dependencies>
 			<group targetFramework="netstandard2.0">
 				<dependency id="Xbim.Common" version="{{version}}" />
+				<dependency id="Xbim.Ifc" version="{{version}}" />
 				<dependency id="Xbim.Ifc4" version="{{version}}" />
 				<dependency id="Xbim.Ifc2x3" version="{{version}}" />
 				<dependency id="Xbim.Ifc4x3" version="{{version}}" />
 				<dependency id="Xbim.IO.Esent" version="{{version}}" />
 				<dependency id="Xbim.IO.MemoryModel" version="{{version}}" />
-				<dependency id="Xbim.Ifc" version="{{version}}" />
+				<dependency id="Xbim.IO.SQLite" version="{{version}}" />
 			</group>
 			<group targetFramework="netstandard2.1">
 				<dependency id="Xbim.Common" version="{{version}}" />
@@ -40,6 +40,7 @@
 				<dependency id="Xbim.Ifc4x3" version="{{version}}" />
 				<dependency id="Xbim.IO.Esent" version="{{version}}" />
 				<dependency id="Xbim.IO.MemoryModel" version="{{version}}" />
+				<dependency id="Xbim.IO.SQLite" version="{{version}}" />
 			</group>
 			<group targetFramework="net8.0">
 				<dependency id="Xbim.Common" version="{{version}}" />
@@ -49,6 +50,7 @@
 				<dependency id="Xbim.Ifc4x3" version="{{version}}" />
 				<dependency id="Xbim.IO.Esent" version="{{version}}" />
 				<dependency id="Xbim.IO.MemoryModel" version="{{version}}" />
+				<dependency id="Xbim.IO.SQLite" version="{{version}}" />
 			</group>
 			<group targetFramework="net10.0">
 				<dependency id="Xbim.Common" version="{{version}}" />
@@ -58,6 +60,7 @@
 				<dependency id="Xbim.Ifc4x3" version="{{version}}" />
 				<dependency id="Xbim.IO.Esent" version="{{version}}" />
 				<dependency id="Xbim.IO.MemoryModel" version="{{version}}" />
+				<dependency id="Xbim.IO.SQLite" version="{{version}}" />
 			</group>
 		</dependencies>
 	</metadata>

@@ -1,0 +1,10 @@
+ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION ((''), '2;1');
+FILE_NAME ('', '2024-06-27T10:04:49', (''), (''), 'Processor version 5.1.0.0', 'Xbim.IO.MemoryModel', '');
+FILE_SCHEMA (('IFC4X1'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('2RIo8W1hT03B6Rny9kCw62',$,'Project',$,$,$,$,$,$);
+ENDSEC;
+END-ISO-10303-21;
