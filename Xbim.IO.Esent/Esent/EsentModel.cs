@@ -21,7 +21,7 @@ namespace Xbim.IO.Esent
     /// </summary>
     /// <remarks>Esent is a data storage system deployed automatically on Microsoft Windows machines.
     /// Consequently this IModel is only supported on Windows Operating Systems</remarks>
-    public class EsentModel : IModel, IFederatedModel, IDisposable
+    public class EsentModel : IModel, IFederatedModel, IDisposable, IModelWriteAccess
     {
         #region Fields
 
@@ -383,9 +383,10 @@ namespace Xbim.IO.Esent
 
             if (_editTransactionEntityCursor != null)
                 throw new XbimException("Attempt to begin another transaction whilst one is already running");
+            CheckWritable("editing entities");
             try
             {
-                //check if write permission upgrade is required               
+                //check if write permission upgrade is required
                 _editTransactionEntityCursor = InstanceCache.GetWriteableEntityTable();
                 InstanceCache.BeginCaching();
                 var txn = new XbimReadWriteTransaction(this, _editTransactionEntityCursor.BeginLazyTransaction(), operationName);
@@ -787,6 +788,38 @@ namespace Xbim.IO.Esent
             get
             {
                 return Cache.AccessMode == XbimDBAccess.ReadWrite || Cache.AccessMode == XbimDBAccess.Exclusive;
+            }
+        }
+
+        /// <summary>
+        /// True if the model is open and its file is attached for writing. A model opened with <see cref="XbimDBAccess.Read"/>
+        /// accepts writes unless <see cref="EsentEngineOptions.StrictReadOnly"/> is set or its file can't be written
+        /// </summary>
+        bool IModelWriteAccess.CanWrite => !string.IsNullOrEmpty(DatabaseName) && !Cache.IsAttachedReadOnly;
+
+        private bool _readModeWriteWarned;
+
+        /// <summary>
+        /// Fails with a clear message if the file is attached read-only, and warns once if the model was opened with
+        /// <see cref="XbimDBAccess.Read"/> but is written to anyway, which <see cref="EsentEngineOptions.StrictReadOnly"/> refuses
+        /// </summary>
+        /// <param name="what">What is about to be written, for the messages</param>
+        internal void CheckWritable(string what)
+        {
+            if (Cache.IsAttachedReadOnly)
+            {
+                var reason = _esentOptions.StrictReadOnly
+                    ? "it was opened with XbimDBAccess.Read and EsentEngineOptions.StrictReadOnly is set"
+                    : "its file can't be written (read-only file, folder or media)";
+                throw new XbimException($"The model {DatabaseName} is read-only, because {reason}, so {what} isn't possible. " +
+                    "Open the model with XbimDBAccess.ReadWrite to edit it or create its geometry.");
+            }
+            if (Cache.AccessMode == XbimDBAccess.Read && !_readModeWriteWarned)
+            {
+                _readModeWriteWarned = true;
+                Logger.LogWarning("The model {dbName} was opened with XbimDBAccess.Read, but {what} writes to it. This is accepted while " +
+                    "EsentEngineOptions.StrictReadOnly is off, which may change in a future major version: open the model with " +
+                    "XbimDBAccess.ReadWrite to write to it", DatabaseName, what);
             }
         }
 
@@ -1226,7 +1259,8 @@ namespace Xbim.IO.Esent
             {
                 //create a temporary model
                 esentModel = new EsentModel();
-                esentModel.InstanceCache = new PersistedEntityInstanceCache(esentModel, null, default, new EsentEngineOptions());
+                // only the header is read, so the file is attached read-only and left unchanged
+                esentModel.InstanceCache = new PersistedEntityInstanceCache(esentModel, null, default, new EsentEngineOptions { StrictReadOnly = true });
                 esentModel.InstanceCache.DatabaseName = fileName;
 
                 entTable = esentModel.InstanceCache.GetEntityTable();

@@ -48,7 +48,7 @@ namespace Xbim.Ifc
     /// </code>
     /// 
     /// </remarks>
-    public class IfcStore : IModel, IDisposable, IFederatedModel, IEquatable<IModel>
+    public class IfcStore : IModel, IDisposable, IFederatedModel, IEquatable<IModel>, IModelWriteAccess
     {
         private const string RefDocument = "XbimReferencedModel";
         public event NewEntityHandler EntityNew;
@@ -387,6 +387,11 @@ namespace Xbim.Ifc
         {
             get { return Model.IsTransactional; }
         }
+
+        /// <summary>
+        /// Whether the storage of the model accepts entity edits and geometry writes: see <see cref="ModelWriteAccessExtensions.CanWrite(IModel)"/>
+        /// </summary>
+        bool IModelWriteAccess.CanWrite => Model.CanWrite();
 
         public string Location
         {

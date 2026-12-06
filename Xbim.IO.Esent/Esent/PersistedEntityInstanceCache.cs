@@ -268,6 +268,10 @@ namespace Xbim.IO.Esent
         private readonly EsentEntityCursor[] _entityTables;
         private readonly EsentCursor[] _geometryTables;
         private XbimDBAccess _accessMode;
+        /// <summary>
+        /// The database is attached read-only in <see cref="_jetInstance"/>
+        /// </summary>
+        private bool _attachedReadOnly;
         private string _systemPath;
 
         #endregion
@@ -469,61 +473,128 @@ namespace Xbim.IO.Esent
             {
                 lock (OpenInstances) //if a db is opened twice we use the same instance
                 {
+                    var forReading = openMode == OpenDatabaseGrbit.ReadOnly;
+                    // An attach for writing updates the file's header (and so its last write time) even if nothing
+                    // is written. A read-only attach leaves the file as it is, but then nothing can be written, not
+                    // even geometry: with StrictReadOnly off, Read keeps the attach for writing where the file allows it
+                    var attachReadOnly = forReading && _engineOptions.StrictReadOnly;
+                    PersistedEntityInstanceCache shared = null;
                     foreach (var cache in OpenInstances)
                     {
-                        if (string.Compare(cache.DatabaseName, _databaseName, StringComparison.OrdinalIgnoreCase) == 0)
-                        {
-                            _jetInstance.Term();
-                            _jetInstance = cache.JetInstance;
-                            break;
-                        }
+                        if (string.Compare(cache.DatabaseName, _databaseName, StringComparison.OrdinalIgnoreCase) != 0)
+                            continue;
+                        // A database attached read-only can't be written through that instance, and Esent doesn't
+                        // attach a file in two instances at once
+                        if (cache._attachedReadOnly && !forReading)
+                            throw new XbimException($"{_databaseName} is open for reading in this process, so it can't also be opened for writing. " +
+                                "Close the models that read it first, or open it for writing before opening it for reading.");
+                        shared = cache;
+                        break;
+                    }
+                    if (shared != null)
+                    {
+                        _jetInstance.Term();
+                        _jetInstance = shared.JetInstance;
+                        // the database keeps the attachment of the instance
+                        attachReadOnly = shared._attachedReadOnly;
                     }
                     _session = new Session(_jetInstance);
                     try
                     {
                         if (!string.IsNullOrWhiteSpace(_databaseName))
-                            Api.JetAttachDatabase(_session, _databaseName, AttachDatabaseGrbit.None);
-                    }
-                    catch (EsentDatabaseDirtyShutdownException)
-                    {
-                        _logger.LogInformation("Dirty shutdown of Esent DB detected. Attempting repair with EsentUtl.exe");
-                        // try and fix the problem with the badly shutdown database
-                        var startInfo = new ProcessStartInfo("EsentUtl.exe")
                         {
-                            WindowStyle = ProcessWindowStyle.Hidden,
-                            UseShellExecute = false,
-                            CreateNoWindow = true,
-                            Arguments = String.Format("/p \"{0}\" /o ", _databaseName)
-                        };
-                        using (var proc = Process.Start(startInfo))
-                        {
-                            if (proc != null && proc.WaitForExit(60000) == false) //give in if it takes more than a minute
+                            try
                             {
-                                // timed out.
-                                if (!proc.HasExited)
-                                {
-                                    proc.Kill();
-                                    // Give the process time to die, as we'll likely be reading files it has open next.
-                                    Thread.Sleep(500);
-                                }
-                                _logger.LogWarning("Repair failed {0} after dirty shutdown, time out", _databaseName);
+                                Attach(attachReadOnly);
                             }
-                            else
+                            catch (Exception e) when (!attachReadOnly && IsFileNotWritable(e))
                             {
-                                _logger.LogWarning("Repair success {0} after dirty shutdown", _databaseName);
-                                if (proc != null) proc.Close();
-                                //try again
-                                Api.JetAttachDatabase(_session, _databaseName, openMode == OpenDatabaseGrbit.ReadOnly ? AttachDatabaseGrbit.ReadOnly : AttachDatabaseGrbit.None);
+                                if (!forReading)
+                                    throw new XbimException($"{_databaseName} can't be written (read-only file, folder or media), " +
+                                        "so it can't be opened for writing. Open it with XbimDBAccess.Read.", e);
+                                // a file that can't be written is read without changing it
+                                _logger.LogDebug("{dbName} can't be written: attached read-only", _databaseName);
+                                attachReadOnly = true;
+                                Attach(attachReadOnly);
                             }
                         }
+                        _attachedReadOnly = attachReadOnly;
+                        OpenInstances.Add(this);
+                        Api.JetOpenDatabase(_session, _databaseName, String.Empty, out _databaseId, openMode);
                     }
-                    OpenInstances.Add(this);
-                    Api.JetOpenDatabase(_session, _databaseName, String.Empty, out _databaseId, openMode);
+                    catch
+                    {
+                        OpenInstances.Remove(this);
+                        _session.Dispose();
+                        _session = null;
+                        throw;
+                    }
                 }
             }
             return openMode;
         }
 
+        private static bool IsFileNotWritable(Exception e)
+        {
+            return e is EsentDatabaseFileReadOnlyException || e is EsentFileAccessDeniedException || e is EsentAccessDeniedException;
+        }
+
+        /// <summary>
+        /// Attaches the database to the session's instance, repairing it first if it wasn't shut down cleanly
+        /// </summary>
+        private void Attach(bool readOnly)
+        {
+            var grbit = readOnly ? AttachDatabaseGrbit.ReadOnly : AttachDatabaseGrbit.None;
+            try
+            {
+                Api.JetAttachDatabase(_session, _databaseName, grbit);
+                return;
+            }
+            catch (EsentDatabaseDirtyShutdownException e)
+            {
+                if (readOnly && (File.GetAttributes(_databaseName) & FileAttributes.ReadOnly) != 0)
+                    throw new XbimException($"{_databaseName} was not closed cleanly, and can't be repaired because the file is read-only. " +
+                        "Make the file writable and open it again to repair it.", e);
+            }
+            // A repair writes to the file, also when it is opened for reading: the file can't be read otherwise
+            _logger.LogInformation("Dirty shutdown of Esent DB detected. Attempting repair with EsentUtl.exe");
+            // try and fix the problem with the badly shutdown database
+            var startInfo = new ProcessStartInfo("EsentUtl.exe")
+            {
+                WindowStyle = ProcessWindowStyle.Hidden,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                Arguments = String.Format("/p \"{0}\" /o ", _databaseName)
+            };
+            using (var proc = Process.Start(startInfo))
+            {
+                if (proc != null && proc.WaitForExit(60000) == false) //give in if it takes more than a minute
+                {
+                    // timed out.
+                    if (!proc.HasExited)
+                    {
+                        proc.Kill();
+                        // Give the process time to die, as we'll likely be reading files it has open next.
+                        Thread.Sleep(500);
+                    }
+                    _logger.LogWarning("Repair failed {0} after dirty shutdown, time out", _databaseName);
+                }
+                else
+                {
+                    _logger.LogWarning("Repair success {0} after dirty shutdown", _databaseName);
+                    if (proc != null) proc.Close();
+                    //try again
+                    Api.JetAttachDatabase(_session, _databaseName, grbit);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The database is attached read-only, so nothing can be written to it: the model was opened with
+        /// <see cref="XbimDBAccess.Read"/>, and either <see cref="EsentEngineOptions.StrictReadOnly"/> is set or the
+        /// file can't be written
+        /// </summary>
+        internal bool IsAttachedReadOnly => _session != null && _attachedReadOnly;
         /// <summary>
         /// Returns a cached or new Geometry Table, assumes the database filename has been specified
         /// </summary>
@@ -699,7 +770,9 @@ namespace Xbim.IO.Esent
             lock (OpenInstances)
             {
                 OpenInstances.Remove(this);
-                refCount = OpenInstances.Count(c => string.Compare(c.DatabaseName, DatabaseName, StringComparison.OrdinalIgnoreCase) == 0);
+                // the same file can be attached in two instances: read-only, and for a writer
+                refCount = OpenInstances.Count(c => c.JetInstance == JetInstance &&
+                    string.Compare(c.DatabaseName, DatabaseName, StringComparison.OrdinalIgnoreCase) == 0);
                 if (refCount == 0) //only detach if we have no more references
                     Api.JetDetachDatabase(_session, _databaseName);
             }
