@@ -48,7 +48,9 @@ namespace Xbim.IO.Esent
 
 
         public IGeometryStoreInitialiser BeginInit()
-        {            
+        {
+            // outside the try below, so that the message isn't wrapped
+            _esentModel.CheckWritable("creating geometry");
             try
             {
                 if (_currentTransaction == null) //we can start a new one
