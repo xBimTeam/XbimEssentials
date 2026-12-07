@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -68,11 +69,8 @@ public sealed class Dataset
     public static void Prepare(string source, string directory)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("ESENT benchmarks require Windows.");
-        source = Path.GetFullPath(source);
+        source = ValidateSource(source);
         directory = Path.GetFullPath(directory);
-        if (!File.Exists(source)) throw new FileNotFoundException("IFC source not found.", source);
-        if (!string.Equals(Path.GetExtension(source), ".ifc", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("The input must be an uncompressed STEP .ifc file.", nameof(source));
         Directory.CreateDirectory(directory);
         var manifest = new Manifest { Source = source, SourceHash = Hash(source) };
         var data = new Dataset(directory, manifest);
@@ -88,12 +86,51 @@ public sealed class Dataset
             using var model = new ModelLease(provider, provider.Open(source, manifest.Schema));
             provider.Persist(model.Model, backend == Backend.Esent ? data.EsentPath : data.SqlitePath);
         }
-        if (Hash(source) != manifest.SourceHash) throw new IOException("Source IFC changed during preparation.");
-        manifest.SqliteHash = Hash(data.SqlitePath);
-        data.VerifyEstablishBaseline();
-        manifest.EsentHash = Hash(data.EsentPath);
-        File.WriteAllText(manifestPath, JsonSerializer.Serialize(manifest, JsonOptions));
-        Console.WriteLine($"Prepared {directory}\nSource SHA-256: {manifest.SourceHash}\nSchema: {manifest.Schema}, entities: {manifest.EntityCount}\nESENT: {new FileInfo(data.EsentPath).Length:N0} bytes; SQLite: {new FileInfo(data.SqlitePath).Length:N0} bytes");
+        data.CompletePreparation();
+    }
+
+    public static void Resume(string source, string directory)
+    {
+        if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("ESENT benchmarks require Windows.");
+        source = ValidateSource(source);
+        directory = Path.GetFullPath(directory);
+        var manifest = new Manifest { Source = source, SourceHash = Hash(source) };
+        var data = new Dataset(directory, manifest);
+        if (File.Exists(Path.Combine(directory, "manifest.json")))
+            throw new IOException("A manifest already exists. Resume will not overwrite a prepared dataset.");
+        if (!File.Exists(data.EsentPath)) throw new FileNotFoundException("Prepared ESENT database not found.", data.EsentPath);
+        if (!File.Exists(data.SqlitePath)) throw new FileNotFoundException("Prepared SQLite database not found.", data.SqlitePath);
+        manifest.Schema = new MemoryModelProvider().GetXbimSchemaVersion(source);
+        if (manifest.Schema == XbimSchemaVersion.Unsupported) throw new InvalidDataException("Unsupported IFC schema.");
+        Console.WriteLine("Resuming with existing databases; their original source cannot be established from a missing manifest. Full verification will run.");
+        data.CompletePreparation();
+    }
+
+    private void CompletePreparation()
+    {
+        if (Hash(Manifest.Source) != Manifest.SourceHash) throw new IOException("Source IFC changed during preparation.");
+        Manifest.SqliteHash = Hash(SqlitePath);
+        VerifyEstablishBaseline();
+        if (Hash(Manifest.Source) != Manifest.SourceHash || Hash(SqlitePath) != Manifest.SqliteHash)
+            throw new IOException("Source IFC or SQLite database changed during verification.");
+        Manifest.EsentHash = Hash(EsentPath);
+        var manifestPath = Path.Combine(DirectoryPath, "manifest.json");
+        var temporaryPath = Path.Combine(DirectoryPath, Path.GetRandomFileName());
+        var temporaryCreated = false;
+        try
+        {
+            using (var stream = new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                temporaryCreated = true;
+                JsonSerializer.Serialize(stream, Manifest, JsonOptions);
+            }
+            File.Move(temporaryPath, manifestPath);
+        }
+        finally
+        {
+            if (temporaryCreated && File.Exists(temporaryPath)) File.Delete(temporaryPath);
+        }
+        Console.WriteLine($"Prepared {DirectoryPath}\nSource SHA-256: {Manifest.SourceHash}\nSchema: {Manifest.Schema}, entities: {Manifest.EntityCount}\nESENT: {new FileInfo(EsentPath).Length:N0} bytes; SQLite: {new FileInfo(SqlitePath).Length:N0} bytes");
     }
 
     private void VerifyEstablishBaseline()
@@ -101,19 +138,25 @@ public sealed class Dataset
         using (var memory = Open(Backend.Memory))
         using (var cache = memory.Model.BeginInverseCaching())
         {
+            if (memory.Model.SchemaVersion != Manifest.Schema)
+                throw new InvalidDataException($"Memory schema differs: expected {Manifest.Schema}, got {memory.Model.SchemaVersion}.");
             Manifest.EntityCount = memory.Model.Instances.Count;
             Manifest.Products = Workloads.Products(memory.Model);
             Manifest.Walls = Workloads.Walls(memory.Model);
             Manifest.ActivatedProducts = Workloads.ActivatedProducts(memory.Model);
             Manifest.Inverses = Workloads.Inverses(memory.Model);
         }
-        Verify();
+        Console.WriteLine($"Established Memory baseline: entities={Manifest.EntityCount}, product checksum={Manifest.Products}, inverse checksum={Manifest.Inverses}");
+        Verify(includeMemory: false);
     }
 
-    public void Verify()
+    public void Verify() => Verify(includeMemory: true);
+
+    private void Verify(bool includeMemory)
     {
         foreach (var backend in new[] { Backend.Memory, Backend.Esent, Backend.Sqlite })
         {
+            if (!includeMemory && backend == Backend.Memory) continue;
             using var lease = Open(backend);
             using var types = (lease.Model as SqliteModel)?.BeginTypeCaching();
             using var entities = backend == Backend.Sqlite ? lease.Model.BeginEntityCaching() : null;
@@ -154,6 +197,30 @@ public sealed class Dataset
         Backend.Memory => new MemoryModelProvider(),
         _ => throw new ArgumentOutOfRangeException(nameof(backend))
     };
+
+    private static string ValidateSource(string source)
+    {
+        source = Path.GetFullPath(source);
+        if (!File.Exists(source)) throw new FileNotFoundException("IFC source not found.", source);
+        var extension = Path.GetExtension(source);
+        if (string.Equals(extension, ".ifczip", StringComparison.OrdinalIgnoreCase))
+            ValidateArchive(source);
+        else if (!string.Equals(extension, ".ifc", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("The input must be a STEP .ifc file or an .ifczip archive.", nameof(source));
+        return source;
+    }
+
+    private static void ValidateArchive(string path)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        var firstModel = archive.Entries.FirstOrDefault(entry =>
+        {
+            var extension = Path.GetExtension(entry.Name).ToLowerInvariant();
+            return extension is ".ifc" or ".stp" or ".step21" or ".ifcxml" or ".stpxml" or ".xml";
+        });
+        if (firstModel == null || !firstModel.Name.IsStepTextFile())
+            throw new InvalidDataException("The first model in the IFCZIP archive must be a STEP .ifc or .stp file supported by all benchmark providers.");
+    }
 
     private static string Hash(string path)
     {

@@ -141,6 +141,27 @@ namespace Xbim.IO.SQLite
 
             SqliteDatabaseStream.Serialize(writeConnection, stream);
         }
+
+        internal void BackupTo(string path)
+        {
+            if (!IsOpen)
+                throw new InvalidOperationException("The database must be open before it can be saved.");
+
+            var builder = new SqliteConnectionStringBuilder
+            {
+                DataSource = path,
+                Mode = SqliteOpenMode.ReadWriteCreate,
+                Pooling = false
+            };
+            using var destination = new SqliteConnection(builder.ConnectionString);
+            destination.Open();
+            writeConnection.BackupDatabase(destination);
+            using var command = destination.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode = DELETE";
+            if (!string.Equals(command.ExecuteScalar()?.ToString(), "delete", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Could not set the backup database journal mode to DELETE.");
+        }
+
         /// <summary>Copies a database to a temporary file and opens the copy.</summary>
         /// <param name="fileName">The source database file.</param>
         /// <param name="readOnly">Whether to open the copy read-only.</param>

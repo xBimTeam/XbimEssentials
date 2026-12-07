@@ -1,15 +1,27 @@
 # Model benchmarks
 
-A Windows-only, opt-in BenchmarkDotNet harness comparing ESENT, SQLite and MemoryModel. It targets .NET 8 and does not change `IfcStore`'s global provider or set timing assertions.
+A Windows-only, opt-in BenchmarkDotNet harness comparing ESENT, SQLite and MemoryModel. It targets .NET 10 and does not change `IfcStore`'s global provider or set timing assertions.
 
-From the repository root, build and prepare a dataset from a representative uncompressed IFC file. The dataset directory must not already contain `model.xbim`, `model.xbimp`, or `manifest.json`; those files are never overwritten.
+From the repository root, build and prepare a dataset from a representative STEP `.ifc` file or `.ifczip` archive. The dataset directory must not already contain `model.xbim`, `model.xbimp`, or `manifest.json`; those files are never overwritten.
 
 ```powershell
 dotnet build Xbim.Benchmarks\Xbim.Benchmarks.csproj -c Release
 dotnet run --no-build -c Release --project Xbim.Benchmarks -- prepare C:\models\large.ifc C:\benchmark-data\large
+# Or, using a separate dataset directory:
+dotnet run --no-build -c Release --project Xbim.Benchmarks -- prepare C:\models\large.ifczip C:\benchmark-data\large-zip
 ```
 
-Preparation imports the IFC into each database, persists them, records hashes of the source and databases, and checks schemas, entity counts and query/traversal checksums against MemoryModel. This is intentionally outside measured runs. Newly prepared SQLite files include a persistent reverse-reference index; existing files without the index still use the legacy scan, so prepare a fresh dataset when comparing the indexed implementation. The index increases import work and database size. Preparation can require substantial disk space and SQLite persistence currently materializes a database image in memory. Keep the source IFC at the same path; never commit benchmark data or model files.
+An IFCZIP archive must have a STEP `.ifc` or `.stp` file as its first model entry; XML and `.step21` entries are not supported as the first model because the providers handle them differently. Each provider reads the archive directly, without a separate extraction step. The manifest hashes the original archive, and import measurements include decompression. Keep the source archive unchanged and at the same path for verification and runs.
+
+Preparation imports the source into each database, persists them, records hashes of the source and databases, and checks schemas, entity counts and query/traversal checksums against MemoryModel. This is intentionally outside measured runs. Newly prepared SQLite files include a persistent reverse-reference index; existing files without the index still use the legacy scan, so prepare a fresh dataset when comparing the indexed implementation. The index increases import work and database size. Preparation can require substantial disk space: SQLite persistence uses a temporary backup alongside the destination, in addition to the temporary imported database. Cross-provider verification also loads the model into memory. Keep the source at the same path; never commit benchmark data or model files.
+
+If preparation failed after both database files were created but before `manifest.json` was written, resume without importing the databases again:
+
+```powershell
+dotnet run --no-build -c Release --project Xbim.Benchmarks -- resume C:\models\large.ifczip C:\benchmark-data\large-zip
+```
+
+Use the same unchanged source and the two databases from that preparation. Resume cannot independently establish their provenance without a manifest: it rebuilds the MemoryModel baseline and verifies both databases against it before writing a manifest. Checksums are not proof of complete model equality. Verification can take substantial time and memory, and opening ESENT can change its file. Resume refuses to overwrite an existing manifest.
 
 For indexed files, default inverse traversal batches reference-type lookups for candidate entities. This uses a bounded temporary lookup rather than a model-wide cache; references beyond the bound use normal lookup. Existing indexed datasets can use this optimization without being rebuilt. SQLite inverse caching retains activated relationship entities and their references until the scope is cleared or disposed, trading memory for faster repeated traversal. Beginning a transaction clears and bypasses the inverse cache until the transaction ends.
 

@@ -1617,7 +1617,7 @@ SetBooleanValue( yytext );
         case 31: // Recognized '[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']',	Shortest string "'\n\n\n\\'"
         case 32: // Recognized '[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']',	Shortest string "'\n\n'"
         case 33: // Recognized '[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']',	Shortest string "'\n'"
-SetStringValue( yytext );
+SetScannedStringValue();
             break;
         case 34: // Recognized '#[0-9]+',	Shortest string "#0"
 SetObjectValue( yylabel );

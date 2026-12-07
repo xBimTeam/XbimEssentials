@@ -20,7 +20,7 @@
 [\-\+0-9][0-9]*													    { SetIntegerValue( yytext ); } 
 [\-\+\.0-9][\.0-9]+												    { SetFloatValue( yytext ); } 
 [\-\+\.0-9][\.0-9]+E[\-\+0-9][0-9]*								    { SetFloatValue( yytext ); } 
-[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']   { SetStringValue( yytext ); } 
+[\']([\n]|[\040-\046\050-\176]|[\'][\']|[^\\][^X][^0](\\\'))*[\']   { SetScannedStringValue(); }
 [\"][0-9A-F]+[\"] 													{ SetHexValue( yytext ); } 
 [\.][TF][\.]														{ SetBooleanValue( yytext ); } 
 [\.][U][\.]															{ } 

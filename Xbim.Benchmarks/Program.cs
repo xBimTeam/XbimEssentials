@@ -19,6 +19,11 @@ public static class Program
             Dataset.Prepare(args[1], args[2]);
             return 0;
         }
+        if (args.Length == 3 && args[0] == "resume")
+        {
+            Dataset.Resume(args[1], args[2]);
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "verify")
         {
             Dataset.Load(args[1], true).Verify();
@@ -32,7 +37,7 @@ public static class Program
             var summaries = BenchmarkSwitcher.FromAssembly(typeof(Program).Assembly).Run(args.Skip(2).ToArray());
             return summaries.Any(summary => summary.Reports.Any(report => !report.Success)) ? 1 : 0;
         }
-        Console.Error.WriteLine("Usage: prepare <source.ifc> <dataset-directory> | verify <dataset-directory> | run <dataset-directory> [BenchmarkDotNet options]");
+        Console.Error.WriteLine("Usage: prepare|resume <source.ifc|source.ifczip> <dataset-directory> | verify <dataset-directory> | run <dataset-directory> [BenchmarkDotNet options]");
         return 1;
     }
 }

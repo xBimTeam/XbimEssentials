@@ -110,6 +110,71 @@ namespace Xbim.IO.SQLite.Tests
         }
 
         [Theory]
+        [InlineData(XbimStoreType.InMemoryModel)]
+        [InlineData(XbimStoreType.SqliteDatabase)]
+        public void Persist_OverwritesExistingFileAndPreservesModel(XbimStoreType storageType)
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xbimp");
+            var provider = new SqliteModelProvider();
+            try
+            {
+                using var source = (SqliteModel)provider.Create(XbimSchemaVersion.Ifc4, storageType);
+                source.Header.FileName.Name = "backup header";
+                using (var transaction = source.BeginTransaction())
+                {
+                    source.Instances.New<IfcWall>().Name = "backed up wall";
+                    transaction.Commit();
+                }
+                File.WriteAllText(path, "old destination");
+                provider.Persist(source, path);
+                using var restored = (SqliteModel)provider.Open(path, XbimSchemaVersion.Ifc4);
+                restored.Header.FileName.Name.Should().Be("backup header");
+                restored.Instances.OfType<IfcWall>().Single().Name.ToString().Should().Be("backed up wall");
+                source.Instances.OfType<IfcWall>().Single().Name.ToString().Should().Be("backed up wall");
+            }
+            finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        [Fact]
+        public void Persist_IncludesCommittedWalAndCanCopyReadOnlyDatabaseImage()
+        {
+            var sourcePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xbimp");
+            var outputPath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xbimp");
+            var imagePath = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xbimp");
+            var provider = new SqliteModelProvider();
+            try
+            {
+                using (var source = (SqliteModel)provider.Create(XbimSchemaVersion.Ifc4, sourcePath))
+                using (var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = sourcePath, Pooling = false }.ConnectionString))
+                {
+                    connection.Open();
+                    using (var command = connection.CreateCommand())
+                    {
+                        command.CommandText = "PRAGMA journal_mode = WAL";
+                        command.ExecuteScalar().ToString().Should().Be("wal");
+                        command.CommandText = "INSERT INTO settings(key, value) VALUES ('backup-test', 'wal value')";
+                        command.ExecuteNonQuery();
+                    }
+                    File.Exists(sourcePath + "-wal").Should().BeTrue();
+                    provider.Persist(source, outputPath);
+                }
+                using (var restored = (SqliteModel)provider.Open(outputPath, XbimSchemaVersion.Ifc4))
+                    restored.GetSetting("backup-test").Should().Be("wal value");
+                using (var stream = File.OpenRead(outputPath))
+                using (var image = (SqliteModel)provider.Open(stream, StorageType.Xbimp, XbimSchemaVersion.Ifc4, XbimModelType.MemoryModel))
+                    provider.Persist(image, imagePath);
+                using var copiedImage = (SqliteModel)provider.Open(imagePath, XbimSchemaVersion.Ifc4);
+                copiedImage.GetSetting("backup-test").Should().Be("wal value");
+            }
+            finally
+            {
+                if (File.Exists(sourcePath)) File.Delete(sourcePath);
+                if (File.Exists(outputPath)) File.Delete(outputPath);
+                if (File.Exists(imagePath)) File.Delete(imagePath);
+            }
+        }
+
+        [Theory]
         [InlineData("SmokeTest2x3.ifc", XbimSchemaVersion.Ifc2X3)]
         [InlineData("SmokeTest4.ifc", XbimSchemaVersion.Ifc4)]
         [InlineData("IFC4x1.ifc", XbimSchemaVersion.Ifc4x1)]

@@ -26,6 +26,26 @@ namespace Xbim.IO.SQLite.Tests
             entity.Activated.Should().BeFalse();
         }
 
+        [Theory]
+        [InlineData(@"C.3.Ce.05\\", @"C.3.Ce.05\")]
+        [InlineData(@"a\\\\", @"a\\")]
+        [InlineData("O''Brien", "O'Brien")]
+        [InlineData(@"A\S\'B", "A\u00a7B")]
+        [InlineData(@"A\X2\00E9\X0\", "A\u00e9")]
+        public void Reader_ParsesEscapedStringsWithoutConsumingFollowingParameters(string encoded, string expected)
+        {
+            using var model = new SqliteModel();
+            model.Open();
+            var typeId = model.Metadata.ExpressTypeId(typeof(IfcWall));
+            model.UpsertNode(7, typeId, $"($,$,'{encoded}',$,'next',$,$,$,$);");
+
+            var wall = (IfcWall)model.Instances[7];
+            wall.Name.ToString().Should().Be(expected);
+            wall.Description.Should().BeNull();
+            wall.ObjectType.ToString().Should().Be("next");
+            model.Errors.Should().BeEmpty();
+        }
+
         [Fact]
         public void Reader_BoundsAndDeduplicatesBatchedReferenceTypes()
         {

@@ -180,11 +180,19 @@ namespace Xbim.IO.SQLite
                 progDelegate?.Invoke(100, null);
                 return;
             }
-            using var image = new MemoryStream();
-            sqlite.Save(image);
-            image.Position = 0;
-            using var output = new FileStream(fileName, FileMode.Create, FileAccess.Write, FileShare.None);
-            image.CopyTo(output);
+            var temporaryPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(fileName)), Path.GetRandomFileName());
+            using (new FileStream(temporaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None)) { }
+            try
+            {
+                sqlite.BackupTo(temporaryPath);
+                using var input = new FileStream(temporaryPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var output = new FileStream(fileName, FileMode.Create, FileAccess.Write, FileShare.None);
+                input.CopyTo(output);
+            }
+            finally
+            {
+                File.Delete(temporaryPath);
+            }
             progDelegate?.Invoke(100, null);
         }
 

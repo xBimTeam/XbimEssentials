@@ -143,6 +143,41 @@ namespace Xbim.IO.SQLite
             SetEntityParameter(value);
         }
 
+        private void SetScannedStringValue()
+        {
+            // The generated lexer can consume subsequent parameters after a doubled backslash.
+            var value = yytext;
+            for (var i = 1; i < value.Length; i++)
+            {
+                if (value[i] == '\\' && i + 1 < value.Length)
+                {
+                    if (value[i + 1] == '\\')
+                    {
+                        i++;
+                        continue;
+                    }
+                    if (value[i + 1] == 'S' && i + 3 < value.Length && value[i + 2] == '\\')
+                    {
+                        i += 3;
+                        continue;
+                    }
+                }
+                if (value[i] != '\'') continue;
+                if (i + 1 < value.Length && value[i + 1] == '\'')
+                {
+                    i++;
+                    continue;
+                }
+                if (i + 1 < value.Length)
+                {
+                    yyless(i + 1);
+                    value = value.Substring(0, i + 1);
+                }
+                break;
+            }
+            SetStringValue(value);
+        }
+
         private void SetStringValue(string value)
         {
             PropertyValue.Init(value, StepParserType.String);
