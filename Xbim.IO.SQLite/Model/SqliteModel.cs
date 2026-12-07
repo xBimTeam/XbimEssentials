@@ -62,6 +62,7 @@ namespace Xbim.IO.SQLite
         protected static readonly string LAST_LABEL_KEY = "IfcLastLabel";
         protected static readonly string IFC_FILE_SIZE = "ifcFileSize";
         protected static readonly string ENTITY_COUNT = "EntityCount";
+        internal const string InverseIndexSetting = "XbimInverseReferenceIndex";
 
         /// <inheritdoc />
         public event NewEntityHandler EntityNew;
@@ -274,6 +275,7 @@ namespace Xbim.IO.SQLite
             CurrentTransaction = new SqliteModelTransaction(this, writeConnection.BeginTransaction(isolationLevel),
                 HandleEntityChange, Flush, () => CurrentTransaction = null)
             { Name = name };
+            InverseCache?.Clear();
 
             return CurrentTransaction;
         }
@@ -431,9 +433,12 @@ namespace Xbim.IO.SQLite
 
         internal void Flush()
         {
+            var indexAvailable = HasInverseReferenceIndex();
+            using var index = indexAvailable ? new InverseReferenceWriter(writeConnection, base.CurrentTransaction) : null;
             foreach (var id in InstancesInternal.DelCache.Keys)
             {
                 DeleteNode(id);
+                index?.RemoveSource(id);
             }
 
             foreach (var entry in InstancesInternal.ModCache)
@@ -441,8 +446,19 @@ namespace Xbim.IO.SQLite
                 var entity = entry.Value;
                 var sw = new StringWriter();
                 Part21Writer.WriteEntity(entity, sw, Metadata, null, false);
-                UpsertNode(entry.Key, Metadata.ExpressTypeId(entity), sw.ToString());
+                var data = Encoding.ASCII.GetBytes(sw.ToString());
+                UpsertNode(entry.Key, Metadata.ExpressTypeId(entity), data);
+                if (index != null)
+                {
+                    var scanner = new FileScanner(data, data.Length) { MatchIdentities = true };
+                    var references = new HashSet<int>();
+                    Token token;
+                    while ((token = scanner.Next()) != Token.EOF)
+                        if (token == Token.Identity) references.Add(scanner.Label);
+                    index.ReplaceSource(entry.Key, references);
+                }
             }
+            if (indexAvailable) UpsertSetting(InverseIndexSetting, "1");
             UpsertSetting(LAST_LABEL_KEY, LastLabel.ToString());
             if (PersistHeaderOnCommit)
                 PersistHeader();
@@ -557,14 +573,14 @@ namespace Xbim.IO.SQLite
         /// <param name="type">The EXPRESS type identifier.</param>
         public delegate void ActivationEventHandler(int label, short type);
 
-        internal bool Activate(IPersistEntity entity, IDictionary<int, IPersistEntity> localCache = null, byte[] dataBytes = null)
+        internal bool Activate(IPersistEntity entity, IDictionary<int, IPersistEntity> localCache = null, byte[] dataBytes = null, IDictionary<int, short> referenceTypes = null)
         {
             if (entity.Activated)
                 return true;
             else
             {
                 using var reader = GetEntityReaderHandle();
-                var activated = reader.Activate(entity, dataBytes, localCache);
+                var activated = reader.Activate(entity, dataBytes, localCache, referenceTypes);
                 activationEventHandlers.ForEach(h => h(entity.EntityLabel, entity.ExpressType.TypeId));
                 return activated;
             }
@@ -614,6 +630,8 @@ namespace Xbim.IO.SQLite
         }
 
         /// <summary>Starts inverse-property caching or returns the active inverse cache.</summary>
+        /// <remarks>The cache retains activated relationship entities and their references until cleared or disposed.
+        /// Starting a transaction clears the cache and bypasses it until the transaction ends.</remarks>
         /// <returns>The inverse cache scope.</returns>
         /// <exception cref="XbimException">A model transaction is active.</exception>
         public IInverseCache BeginInverseCaching()
@@ -621,7 +639,7 @@ namespace Xbim.IO.SQLite
             if (CurrentTransaction != null)
                 throw new XbimException("Inverse caching is not allowed within active transaction.");
 
-            return InverseCache ??= new InverseCache(this, () => InverseCache = null);
+            return InverseCache ??= new InverseCache(() => InverseCache = null);
         }
 
         /// <inheritdoc />
@@ -966,6 +984,22 @@ namespace Xbim.IO.SQLite
             }
         }
 
+        protected override void OnCreateTables()
+        {
+            base.OnCreateTables();
+            using var command = writeConnection.CreateCommand();
+            // Low-level or older writers invalidate the marker; only a complete transactional update restores it.
+            command.CommandText = @"CREATE TABLE inverse_references(to_node INTEGER NOT NULL, from_node INTEGER NOT NULL, PRIMARY KEY(to_node, from_node)) WITHOUT ROWID;
+                CREATE INDEX inverse_references_source ON inverse_references(from_node);
+                INSERT INTO settings(key, value) VALUES('XbimInverseReferenceIndex', '1');
+                CREATE TRIGGER inverse_index_node_insert AFTER INSERT ON nodes BEGIN DELETE FROM settings WHERE key='XbimInverseReferenceIndex'; END;
+                CREATE TRIGGER inverse_index_node_update AFTER UPDATE ON nodes BEGIN DELETE FROM settings WHERE key='XbimInverseReferenceIndex'; END;
+                CREATE TRIGGER inverse_index_node_delete AFTER DELETE ON nodes BEGIN DELETE FROM settings WHERE key='XbimInverseReferenceIndex'; END;";
+            command.ExecuteNonQuery();
+        }
+
+        internal bool HasInverseReferenceIndex() => GetSetting(InverseIndexSetting) == "1";
+
         protected override void Initialise()
         {
             base.Initialise();
@@ -1116,8 +1150,9 @@ namespace Xbim.IO.SQLite
         {
             if (!IsOpen) throw new InvalidOperationException("Database must be open before import");
 
+            var indexAvailable = HasInverseReferenceIndex();
             var reader = new ForwardReadBytesProvider(step21Stream, withCache: true);
-            var scanner = new FileScanner(reader) { MatchIdentities = includeArcs };
+            var scanner = new FileScanner(reader) { MatchIdentities = includeArcs || indexAvailable };
             GraphNode currentyEntity = null;
             int maxLabel = -1;
             bool inHeader = true;
@@ -1129,6 +1164,7 @@ namespace Xbim.IO.SQLite
             bool entityStarted = false;
             int numberOfEntities = 0;
             using var txn = BeginTransaction();
+            using var index = indexAvailable ? new InverseReferenceWriter(writeConnection, base.CurrentTransaction) : null;
             Token tok;
             do
             {
@@ -1172,7 +1208,9 @@ namespace Xbim.IO.SQLite
                         if (!inHeader) //ignore end entities whilst in the header block
                         {
                             currentyEntity.Data = reader.EndCache();
-                            UpsertNode(currentyEntity);
+                            UpsertNode(currentyEntity.Id, currentyEntity.Type, currentyEntity.Data,
+                                includeArcs ? currentyEntity.Arcs : null);
+                            index?.ReplaceSource(currentyEntity.Id, currentyEntity.Arcs);
                             entityStarted = false;
                             numberOfEntities++;
                         }
@@ -1194,6 +1232,7 @@ namespace Xbim.IO.SQLite
             IfcFileSize = scanner.Position;
             UpsertSetting(ENTITY_COUNT, IfcFileSize.ToString());
             _dbInstances.LastLabel = maxLabel;
+            if (indexAvailable) UpsertSetting(InverseIndexSetting, "1");
             txn.Commit();
             return maxLabel;
         }

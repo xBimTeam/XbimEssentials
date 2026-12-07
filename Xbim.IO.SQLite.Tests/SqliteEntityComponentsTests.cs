@@ -27,6 +27,31 @@ namespace Xbim.IO.SQLite.Tests
         }
 
         [Fact]
+        public void Reader_BoundsAndDeduplicatesBatchedReferenceTypes()
+        {
+            using var model = new SqliteModel();
+            var connection = new SqliteConnection("Data Source=:memory:");
+            connection.Open();
+            using (var command = connection.CreateCommand())
+            {
+                command.CommandText = @"CREATE TABLE nodes (id INTEGER PRIMARY KEY, type INTEGER, data BLOB);
+                    CREATE TABLE inverse_references(to_node INTEGER NOT NULL, from_node INTEGER NOT NULL, PRIMARY KEY(to_node, from_node)) WITHOUT ROWID;
+                    CREATE INDEX inverse_references_source ON inverse_references(from_node);
+                    WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM seq WHERE x < 4100)
+                    INSERT INTO nodes SELECT x, 42, NULL FROM seq;
+                    INSERT INTO inverse_references SELECT id, 9000 FROM nodes;
+                    INSERT INTO inverse_references SELECT id, 9001 FROM nodes WHERE id <= 5;";
+                command.ExecuteNonQuery();
+            }
+            var reader = new SqliteEntityReader(connection, model.InstancesInternal, (_, _, _, _) => { });
+            var small = reader.GetReferencedTypes(new[] { 9001 });
+            small.Should().HaveCount(5);
+            small.Values.Should().OnlyContain(type => type == 42);
+            reader.GetReferencedTypes(new[] { 9000, 9001 }).Should().HaveCount(4096);
+            reader.Dispose();
+        }
+
+        [Fact]
         public void Reader_QueriesNodesAndRejectsUseAfterDisposalWithoutSqliteModel()
         {
             using var model = new SqliteModel();

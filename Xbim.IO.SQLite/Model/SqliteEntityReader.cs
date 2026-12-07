@@ -44,7 +44,7 @@ namespace Xbim.IO.SQLite
 
         private Scanner CreateScanner()
         {
-            return new Scanner(_entities.TryGetEntity, _entities.GetNewValueType, _addError, _data);
+            return new Scanner(_entities.TryGetEntity, _entities.TryGetEntity, _entities.GetNewValueType, _addError, _data);
         }
 
         internal SqliteConnection Connection
@@ -62,7 +62,7 @@ namespace Xbim.IO.SQLite
                 throw new ObjectDisposedException(nameof(SqliteEntityReader));
         }
 
-        public bool Activate(IPersistEntity entity, byte[] dataBytes, IDictionary<int, IPersistEntity> localCache)
+        public bool Activate(IPersistEntity entity, byte[] dataBytes, IDictionary<int, IPersistEntity> localCache, IDictionary<int, short> referenceTypes = null)
         {
             ThrowIfDisposed();
             if (entity.Activated)
@@ -98,7 +98,7 @@ namespace Xbim.IO.SQLite
                     {
                         //copy the entity data to the scan buffer data
                         Buffer.BlockCopy(dataBytes, 0, _data, 0, length);
-                        _scanner.FillEntity(entity, length, localCache);
+                        _scanner.FillEntity(entity, length, localCache, referenceTypes);
                         FlagSetter.SetActivationFlag(entity, true);
                         return true;
                     }
@@ -165,6 +165,49 @@ namespace Xbim.IO.SQLite
             }
 
         }
+        internal bool HasInverseReferenceIndex()
+        {
+            ThrowIfDisposed();
+            using var command = _connection.CreateCommand();
+            command.CommandText = "SELECT value FROM settings WHERE key = @key";
+            command.Parameters.AddWithValue("@key", SqliteModel.InverseIndexSetting);
+            return (string)command.ExecuteScalar() == "1";
+        }
+
+        internal IDictionary<int, short> GetReferencedTypes(int[] sources)
+        {
+            ThrowIfDisposed();
+            using var command = _connection.CreateCommand();
+            var names = sources.Select((source, i) => $"@p{i:D3}").ToArray();
+            command.CommandText = $"SELECT DISTINCT nodes.id, nodes.type FROM inverse_references JOIN nodes ON nodes.id = inverse_references.to_node WHERE inverse_references.from_node IN ({string.Join(",", names)}) LIMIT 4096";
+            command.Parameters.AddRange(names.Zip(sources, (name, source) => new SqliteParameter(name, source)).ToArray());
+            using var reader = command.ExecuteReader();
+            var types = new Dictionary<int, short>();
+            while (reader.Read())
+                types.Add(reader.GetInt32(0), reader.GetInt16(1));
+            return types;
+        }
+
+        internal IList<GraphNode> GetInverseCandidates(int target, ISet<short> typeIds)
+        {
+            ThrowIfDisposed();
+            var types = typeIds.ToArray();
+            var result = new List<GraphNode>();
+            for (var offset = 0; offset < types.Length; offset += 998)
+            {
+                var batch = types.Skip(offset).Take(998).ToArray();
+                using var command = _connection.CreateCommand();
+                var names = batch.Select((type, i) => $"@p{i:D3}").ToArray();
+                command.CommandText = $"SELECT nodes.id, nodes.type, nodes.data FROM inverse_references JOIN nodes ON nodes.id = inverse_references.from_node WHERE inverse_references.to_node = @target AND nodes.type IN ({string.Join(",", names)})";
+                command.Parameters.AddWithValue("@target", target);
+                command.Parameters.AddRange(names.Zip(batch, (name, id) => new SqliteParameter(name, id)).ToArray());
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    result.Add(new GraphNode { Id = reader.GetInt32(0), Type = reader.GetInt16(1), Data = GetDataBytes(reader, 2) });
+            }
+            return result;
+        }
+
         public IList<GraphNode> GetNodes(IEnumerable<int> nodeIds)
         {
             ThrowIfDisposed();

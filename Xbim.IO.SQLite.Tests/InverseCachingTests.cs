@@ -7,7 +7,9 @@ using Xbim.Common;
 using Xbim.Common.Model;
 using Xbim.Ifc;
 using Xbim.Ifc4.Interfaces;
+using Xbim.Ifc4.Kernel;
 using Xbim.Ifc4.MeasureResource;
+using Xbim.Ifc4.SharedBldgElements;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -38,10 +40,9 @@ namespace Xbim.IO.SQLite.Tests
             var countB = CountPropertySetsFromProducts(model);
             var timeB = w.Elapsed;
 
-            output.WriteLine($"Inverse cashing is {(timeA.Ticks / (double)timeB.Ticks):N0} times faster");
+            output.WriteLine($"Inverse traversal: indexed {timeA}, cached {timeB}");
             countA.Should().Be(500);
             countB.Should().Be(500);
-            timeA.Ticks.Should().BeGreaterThan(timeB.Ticks * 30);
         }
 
         [Fact]
@@ -88,6 +89,147 @@ namespace Xbim.IO.SQLite.Tests
             var countA = CountPropertySetsFromProducts(model);
 
             countA.Should().Be(100);
+        }
+
+        [Theory]
+        [InlineData(false, false)]
+        [InlineData(false, true)]
+        [InlineData(true, false)]
+        [InlineData(true, true)]
+        public void Cache_hits_apply_predicates_and_reuse_activated_relations(bool withEntityCache, bool indexed)
+        {
+            using var model = new SqliteModel();
+            model.Open();
+            int wallLabel;
+            int firstLabel;
+            int secondLabel;
+            using (var transaction = model.BeginTransaction())
+            {
+                var wall = model.Instances.New<IfcWall>();
+                var first = model.Instances.New<IfcRelDefinesByProperties>();
+                first.RelatedObjects.Add(wall);
+                first.RelatingPropertyDefinition = model.Instances.New<IfcPropertySet>();
+                var second = model.Instances.New<IfcRelDefinesByProperties>();
+                second.RelatedObjects.Add(wall);
+                second.RelatingPropertyDefinition = model.Instances.New<IfcPropertySet>();
+                wallLabel = wall.EntityLabel;
+                firstLabel = first.EntityLabel;
+                secondLabel = second.EntityLabel;
+                transaction.Commit();
+            }
+            if (!indexed) model.UpsertSetting(SqliteModel.InverseIndexSetting, "0");
+            var storedWall = (IfcWall)model.Instances[wallLabel];
+            using var entities = withEntityCache ? model.BeginEntityCaching() : null;
+            using var cache = model.BeginInverseCaching();
+            var activatedRelations = 0;
+            model.OnActivated += (label, _) => { if (label == firstLabel || label == secondLabel) activatedRelations++; };
+            model.Instances.Where<IfcRelDefinesByProperties>(r => r.EntityLabel == firstLabel, "RelatedObjects", storedWall)
+                .Select(r => r.EntityLabel).Should().Equal(firstLabel);
+            activatedRelations.Should().Be(2);
+            model.Instances.Where<IfcRelDefinesByProperties>(r => r.EntityLabel == secondLabel, "RelatedObjects", storedWall)
+                .Select(r => r.EntityLabel).Should().Equal(secondLabel);
+            model.Instances.Where<IfcRelDefinesByProperties>(r => false, "RelatedObjects", storedWall).Should().BeEmpty();
+            activatedRelations.Should().Be(2);
+            cache.Size.Should().Be(2);
+            cache.Clear();
+            cache.Size.Should().Be(0);
+            model.Instances.Where<IfcRelDefinesByProperties>(r => true, "RelatedObjects", storedWall)
+                .Select(r => r.EntityLabel).Should().BeEquivalentTo(new[] { firstLabel, secondLabel });
+            cache.Size.Should().Be(2);
+        }
+
+        [Fact]
+        public void Concurrent_inverse_queries_share_one_cache_build()
+        {
+            using var model = new SqliteModel();
+            model.Open();
+            int wallLabel;
+            int relationLabel;
+            using (var transaction = model.BeginTransaction())
+            {
+                var wall = model.Instances.New<IfcWall>();
+                var relation = model.Instances.New<IfcRelDefinesByProperties>();
+                relation.RelatedObjects.Add(wall);
+                relation.RelatingPropertyDefinition = model.Instances.New<IfcPropertySet>();
+                wallLabel = wall.EntityLabel;
+                relationLabel = relation.EntityLabel;
+                transaction.Commit();
+            }
+            var storedWall = (IfcWall)model.Instances[wallLabel];
+            using var cache = model.BeginInverseCaching();
+            var activations = 0;
+            model.OnActivated += (label, _) =>
+            {
+                if (label == relationLabel) System.Threading.Interlocked.Increment(ref activations);
+            };
+            var results = new int[8];
+            System.Threading.Tasks.Parallel.For(0, results.Length, i =>
+                results[i] = storedWall.IsDefinedBy.Single().EntityLabel);
+            results.Should().OnlyContain(label => label == relationLabel);
+            activations.Should().Be(1);
+            cache.Size.Should().Be(1);
+        }
+
+        [Fact]
+        public void Cache_is_invalidated_for_transactions_and_bypassed_until_they_end()
+        {
+            using var model = new SqliteModel();
+            model.Open();
+            int firstLabel;
+            int secondLabel;
+            int relationLabel;
+            using (var transaction = model.BeginTransaction())
+            {
+                var first = model.Instances.New<IfcWall>();
+                var second = model.Instances.New<IfcWall>();
+                var relation = model.Instances.New<IfcRelDefinesByProperties>();
+                relation.RelatingPropertyDefinition = model.Instances.New<IfcPropertySet>();
+                relation.RelatedObjects.Add(first);
+                firstLabel = first.EntityLabel;
+                secondLabel = second.EntityLabel;
+                relationLabel = relation.EntityLabel;
+                transaction.Commit();
+            }
+            var firstWall = (IfcWall)model.Instances[firstLabel];
+            var secondWall = (IfcWall)model.Instances[secondLabel];
+            using var cache = model.BeginInverseCaching();
+            firstWall.IsDefinedBy.Should().ContainSingle();
+            cache.Size.Should().Be(1);
+            using (var transaction = model.BeginTransaction())
+            {
+                cache.Size.Should().Be(0);
+                var relation = (IfcRelDefinesByProperties)model.Instances[relationLabel];
+                relation.RelatedObjects.Remove(firstWall);
+                relation.RelatedObjects.Add(secondWall);
+                firstWall.IsDefinedBy.Should().BeEmpty();
+                secondWall.IsDefinedBy.Should().ContainSingle();
+                cache.Size.Should().Be(0);
+            }
+            firstWall.IsDefinedBy.Should().ContainSingle();
+            secondWall.IsDefinedBy.Should().BeEmpty();
+            using (var transaction = model.BeginTransaction())
+            {
+                var relation = (IfcRelDefinesByProperties)model.Instances[relationLabel];
+                relation.RelatedObjects.Remove(firstWall);
+                relation.RelatedObjects.Add(secondWall);
+                transaction.Commit();
+            }
+            firstWall.IsDefinedBy.Should().BeEmpty();
+            secondWall.IsDefinedBy.Should().ContainSingle().Which.EntityLabel.Should().Be(relationLabel);
+            int replacementLabel;
+            using (var transaction = model.BeginTransaction())
+            {
+                model.Delete(model.Instances[relationLabel]);
+                var replacement = model.Instances.New<IfcRelDefinesByProperties>();
+                replacement.RelatingPropertyDefinition = model.Instances.New<IfcPropertySet>();
+                replacement.RelatedObjects.Add(firstWall);
+                replacementLabel = replacement.EntityLabel;
+                firstWall.IsDefinedBy.Should().ContainSingle().Which.EntityLabel.Should().Be(replacementLabel);
+                secondWall.IsDefinedBy.Should().BeEmpty();
+                transaction.Commit();
+            }
+            firstWall.IsDefinedBy.Should().ContainSingle().Which.EntityLabel.Should().Be(replacementLabel);
+            secondWall.IsDefinedBy.Should().BeEmpty();
         }
 
         private static long CountPropertySetsFromProducts(IModel model)

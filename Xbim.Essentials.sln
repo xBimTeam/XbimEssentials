@@ -1,7 +1,7 @@
 ﻿
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 18
-VisualStudioVersion = 18.12.12412.261 stable
+VisualStudioVersion = 18.12.12412.261
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Xbim.Common", "Xbim.Common\Xbim.Common.csproj", "{55863561-1D9C-441B-BDAB-DF4ADA37D0D4}"
 EndProject
@@ -38,6 +38,8 @@ EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xbim.IO.SQLite", "Xbim.IO.SQLite\Xbim.IO.SQLite.csproj", "{E507749A-8714-610A-8665-C4D7DD61F84D}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xbim.IO.SQLite.Tests", "Xbim.IO.SQLite.Tests\Xbim.IO.SQLite.Tests.csproj", "{87F7E8D1-617C-F5BA-BC25-A14A9107EF64}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Xbim.Benchmarks", "Xbim.Benchmarks\Xbim.Benchmarks.csproj", "{D8F88BCB-79DD-266C-0EEE-47B3D1DDF9D9}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -89,6 +91,10 @@ Global
 		{87F7E8D1-617C-F5BA-BC25-A14A9107EF64}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{87F7E8D1-617C-F5BA-BC25-A14A9107EF64}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{87F7E8D1-617C-F5BA-BC25-A14A9107EF64}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D8F88BCB-79DD-266C-0EEE-47B3D1DDF9D9}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D8F88BCB-79DD-266C-0EEE-47B3D1DDF9D9}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D8F88BCB-79DD-266C-0EEE-47B3D1DDF9D9}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D8F88BCB-79DD-266C-0EEE-47B3D1DDF9D9}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -97,6 +103,7 @@ Global
 		{1257E711-50B6-4278-8563-0AB27A88580C} = {35A99F6F-BC0B-463E-A746-8D2B594E4B6E}
 		{811CAF14-92CF-47C1-8556-147887BA29E0} = {35A99F6F-BC0B-463E-A746-8D2B594E4B6E}
 		{87F7E8D1-617C-F5BA-BC25-A14A9107EF64} = {35A99F6F-BC0B-463E-A746-8D2B594E4B6E}
+		{D8F88BCB-79DD-266C-0EEE-47B3D1DDF9D9} = {35A99F6F-BC0B-463E-A746-8D2B594E4B6E}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {4D828DE3-18FA-405F-9EDE-04A79DF310D0}

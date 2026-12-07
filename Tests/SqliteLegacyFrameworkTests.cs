@@ -8,6 +8,7 @@ using Xbim.Common.Configuration;
 using Xbim.Common.Geometry;
 using Xbim.Common.Step21;
 using Xbim.Ifc;
+using Xbim.Ifc4.Kernel;
 using Xbim.Ifc4.SharedBldgElements;
 using Xbim.IO;
 using Xbim.IO.SQLite;
@@ -62,6 +63,40 @@ namespace Xbim.Essentials.Tests
                 }
                 using (var store = IfcStore.Open(path))
                     store.Instances.OfType<IfcWall>().Single().Name.ToString().Should().Be("updated");
+            }
+            finally { if (File.Exists(path)) File.Delete(path); }
+        }
+
+        [Fact]
+        public void FileModel_IndexedInverseSurvivesReopen()
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xbimp");
+            try
+            {
+                int relationLabel;
+                using (var store = IfcStore.Create(path, null, XbimSchemaVersion.Ifc4))
+                {
+                    using (var transaction = store.BeginTransaction())
+                    {
+                        var wall = store.Instances.New<IfcWall>();
+                        var relation = store.Instances.New<IfcRelDefinesByProperties>();
+                        relation.RelatingPropertyDefinition = store.Instances.New<IfcPropertySet>();
+                        relation.RelatedObjects.Add(wall);
+                        relationLabel = relation.EntityLabel;
+                        transaction.Commit();
+                    }
+                }
+                using (var store = IfcStore.Open(path))
+                {
+                    var wall = store.Instances.OfType<IfcWall>().Single();
+                    wall.IsDefinedBy.Single().EntityLabel.Should().Be(relationLabel);
+                    using (var cache = store.Model.BeginInverseCaching())
+                    {
+                        store.Instances.Where<IfcRelDefinesByProperties>(r => true, "RelatedObjects", wall)
+                            .Single().EntityLabel.Should().Be(relationLabel);
+                        store.Instances.Where<IfcRelDefinesByProperties>(r => false, "RelatedObjects", wall).Should().BeEmpty();
+                    }
+                }
             }
             finally { if (File.Exists(path)) File.Delete(path); }
         }

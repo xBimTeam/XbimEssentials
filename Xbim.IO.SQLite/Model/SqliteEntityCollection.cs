@@ -59,6 +59,12 @@ namespace Xbim.IO.SQLite
             return entity != null;
         }
 
+        internal bool TryGetEntity(int label, short typeId, out IPersistEntity entity)
+        {
+            entity = GetOrCreateEntity(label, typeId, false);
+            return entity != null;
+        }
+
         public long Count => _model.Count();
 
         public ExpressMetaData MetaData
@@ -194,11 +200,11 @@ namespace Xbim.IO.SQLite
             return result;
         }
 
-        private IPersistEntity GetOrCreateEntity(GraphNode node, bool activate)
+        private IPersistEntity GetOrCreateEntity(GraphNode node, bool activate, IDictionary<int, short> referenceTypes = null)
         {
-            return GetOrCreateEntity(node.Id, node.Type, activate, node.Data);
+            return GetOrCreateEntity(node.Id, node.Type, activate, node.Data, referenceTypes);
         }
-        private IPersistEntity GetOrCreateEntity(int id, short typeId, bool activate, byte[] data = null)
+        private IPersistEntity GetOrCreateEntity(int id, short typeId, bool activate, byte[] data = null, IDictionary<int, short> referenceTypes = null)
         {
             if (DelCache.ContainsKey(id))
                 throw new XbimException("It isn't possible to activate deleted entity");
@@ -217,7 +223,7 @@ namespace Xbim.IO.SQLite
             {
                 entity = EntityFactory.New(_model, typeId, id, false);
                 if (activate)
-                    _model.Activate(entity, null, data);
+                    _model.Activate(entity, null, data, referenceTypes);
                 return entity;
             }
 
@@ -316,46 +322,65 @@ namespace Xbim.IO.SQLite
             if (secondaryIndex < 0)
                 return Where(condition);
 
-            if (_model.InverseCache is not InverseCache cache)
-                return Where(condition);
-
-            IEnumerable<T> result;
-            if (cache.TryGet(inverseProperty, inverseArgument, out result))
-                return result;
-
-            // Build a cache for this type in one go
-            lock (cache)
+            if (_model.CurrentTransaction != null || _model.InverseCache is not InverseCache cache)
             {
-                var expType = GetRootExpressType(expTypes);
-                var pInfo = expType.Properties.First(p => string.Equals(p.Value.Name, inverseProperty, StringComparison.Ordinal)).Value.PropertyInfo;
-                var relations = OfType<T>(true);
-                foreach (var rel in relations)
-                {
-                    var indexed = pInfo.GetValue(rel);
-                    if (indexed == null) continue;
-                    if (indexed is IPersistEntity target)
-                    {
-                        cache.Add(type, inverseProperty,target.EntityLabel , rel);
-                    }
-                    else if (indexed is IEnumerable<IPersistEntity> targets)
-                    {
-                        foreach (var t in targets)
-                        {
-                            cache.Add(type, inverseProperty, t.EntityLabel, rel);
-                        }
-                    }
-                    else
-                    {
-                        throw new NotSupportedException($"Unexpected type of indefed property: {indexed.GetType().Name}");
-                    }
-                }
+                using var reader = _model.GetEntityReaderHandle();
+                var indexed = _model.CurrentTransaction != null ? _model.HasInverseReferenceIndex() : reader.HasInverseReferenceIndex();
+                if (!indexed)
+                    return Where(condition);
+
+                var nodes = reader.GetInverseCandidates(secondaryIndex, GetQueryTypeIds(type));
+                var candidates = GetIndexedCandidates<T>(nodes);
+                // References do not encode property names; the predicate also filters references through other properties.
+                return candidates.Concat(ModCache.Values.OfType<T>().Where(entity => !DelCache.ContainsKey(entity.EntityLabel)))
+                    .Where(condition);
             }
 
-            // Use the cache we just built
-            if (cache.TryGet(inverseProperty, inverseArgument, out result))
-                return result.Where(condition);
+            IEnumerable<T> result;
+            lock (cache)
+            {
+                if (!cache.TryGet(inverseProperty, inverseArgument, out result))
+                {
+                    var expType = GetRootExpressType(expTypes);
+                    var pInfo = expType.Properties.First(p => string.Equals(p.Value.Name, inverseProperty, StringComparison.Ordinal)).Value.PropertyInfo;
+                    IEnumerable<T> relations = null;
+                    if (_model.EntityTypeCache == null && EntityCache == null && ModCache.IsEmpty && _model.GetActivationDepth(type) <= 1)
+                    {
+                        using var reader = _model.GetEntityReaderHandle();
+                        if (reader.HasInverseReferenceIndex())
+                        {
+                            var nodes = reader.GetNodesForTypes(GetQueryTypeIds(type), true).ToList();
+                            relations = GetIndexedCandidates<T>(nodes);
+                        }
+                    }
+                    cache.Build(inverseProperty, pInfo, relations ?? OfType<T>(true));
+                    cache.TryGet(inverseProperty, inverseArgument, out result);
+                }
+            }
+            return result.Where(condition);
+        }
 
-            return Enumerable.Empty<T>();
+        private IEnumerable<T> GetIndexedCandidates<T>(IList<GraphNode> nodes) where T : IPersistEntity
+        {
+            const int batchSize = 32;
+            for (var offset = 0; offset < nodes.Count; offset += batchSize)
+            {
+                var batch = nodes.Skip(offset).Take(batchSize)
+                    .Where(node => !DelCache.ContainsKey(node.Id) && !ModCache.ContainsKey(node.Id)).ToList();
+                if (batch.Count == 0) continue;
+
+                IDictionary<int, short> referenceTypes = null;
+                if (_model.EntityTypeCache == null && EntityCache == null)
+                {
+                    using var reader = _model.GetEntityReaderHandle();
+                    referenceTypes = reader.GetReferencedTypes(batch.Select(node => node.Id).ToArray());
+                }
+                foreach (var node in batch)
+                {
+                    if (!DelCache.ContainsKey(node.Id) && !ModCache.ContainsKey(node.Id))
+                        yield return (T)GetOrCreateEntity(node, true, referenceTypes);
+                }
+            }
         }
 
         private ExpressType GetRootExpressType(List<ExpressType> types)

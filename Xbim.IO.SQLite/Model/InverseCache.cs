@@ -2,90 +2,95 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Reflection;
 using Xbim.Common;
-using UniqueLabelSet = System.Collections.Generic.HashSet<int>;
 
 namespace Xbim.IO.SQLite
 {
     internal sealed class InverseCache : IInverseCache
     {
-        private Dictionary<Relation, Dictionary<int, UniqueLabelSet>> _index = new Dictionary<Relation, Dictionary<int, UniqueLabelSet>>();
-        private IModel _model;
+        private Dictionary<Relation, Dictionary<int, Dictionary<int, IPersistEntity>>> _index = new Dictionary<Relation, Dictionary<int, Dictionary<int, IPersistEntity>>>();
         private Action _onDispose;
 
-        public InverseCache(IModel model, Action onDispose)
+        public InverseCache(Action onDispose)
         {
-            _model = model;
             _onDispose = onDispose;
         }
 
-        public void Add(Type type, string property, int entityKey, IPersistEntity value)
+        internal void Build<T>(string property, PropertyInfo propertyInfo, IEnumerable<T> relations) where T : IPersistEntity
         {
-            var index = GetIndex(type, property);
-            if (!index.TryGetValue(entityKey, out UniqueLabelSet set))
+            var index = new Dictionary<int, Dictionary<int, IPersistEntity>>();
+            void Add(int target, T relation)
             {
-                set = new UniqueLabelSet();
-                index.Add(entityKey, set);
+                if (!index.TryGetValue(target, out var values))
+                    index.Add(target, values = new Dictionary<int, IPersistEntity>());
+                values[relation.EntityLabel] = relation;
             }
-            set.Add(value.EntityLabel);
-        }
 
-        private Dictionary<int, UniqueLabelSet> GetIndex(Type type, string property)
-        {
-            var key = new Relation(type, property);
-            if (_index.TryGetValue(key, out Dictionary<int, UniqueLabelSet> result))
-                return result;
-
-            result = new Dictionary<int, UniqueLabelSet>();
-            _index.Add(key, result);
-            return result;
+            foreach (var relation in relations)
+            {
+                var indexed = propertyInfo.GetValue(relation);
+                if (indexed == null) continue;
+                if (indexed is IPersistEntity target)
+                    Add(target.EntityLabel, relation);
+                else if (indexed is IEnumerable<IPersistEntity> targets)
+                {
+                    foreach (var targetEntity in targets)
+                        Add(targetEntity.EntityLabel, relation);
+                }
+                else
+                    throw new NotSupportedException($"Unexpected type of indexed property: {indexed.GetType().Name}");
+            }
+            _index[new Relation(typeof(T), property)] = index;
         }
 
         private bool _disposed;
 
-        public int Size => _index.Sum(i => i.Value.Sum(k => k.Value.Count));
+        public int Size
+        {
+            get { lock (this) return _index.Sum(i => i.Value.Sum(k => k.Value.Count)); }
+        }
 
         public bool IsDisposed => _disposed;
 
         public void Dispose()
         {
-            if (_disposed)
-                return;
+            lock (this)
+            {
+                if (_disposed)
+                    return;
 
-            _index.Clear();
-            _index = null;
-
-            //explicitly free reference to this
-            _onDispose();
-            _onDispose = null;
-            _model = null;
-            _disposed = true;
+                _index.Clear();
+                _index = null;
+                _onDispose();
+                _onDispose = null;
+                _disposed = true;
+            }
         }
 
         public bool TryGet<T>(string inverseProperty, IPersistEntity inverseArgument, out IEnumerable<T> entities) where T : IPersistEntity
         {
             var type = typeof(T);
             var key = new Relation(type,inverseProperty);
-            if (!_index.TryGetValue(key, out Dictionary<int, UniqueLabelSet> index))
+            if (!_index.TryGetValue(key, out var index))
             {
                 entities = Enumerable.Empty<T>();
                 return false;
             }
 
-            if (!index.TryGetValue(inverseArgument.EntityLabel, out UniqueLabelSet labels))
+            if (!index.TryGetValue(inverseArgument.EntityLabel, out var values))
             {
-                // we have this type of relation cached, but there are no related entities.
                 entities = Enumerable.Empty<T>();
                 return true;
             }
 
-            entities = labels.Select(label => (T)_model.Instances[label]);
+            entities = values.Values.Cast<T>();
             return true;
         }
 
         public void Clear()
         {
-            _index.Clear();
+            lock (this) _index.Clear();
         }
 
         private struct Relation

@@ -9,6 +9,7 @@ using Xbim.IO.Step21.Parser;
 namespace Xbim.IO.SQLite
 {
     internal delegate bool TryGetEntity(int label, out IPersistEntity entity);
+    internal delegate bool TryGetTypedEntity(int label, short typeId, out IPersistEntity entity);
 
     public sealed partial class Scanner
     {
@@ -19,14 +20,17 @@ namespace Xbim.IO.SQLite
         private readonly List<int> _nestedIndex = new List<int>();
         public int[] NestedIndex { get { return _listNestLevel > 0 ? _nestedIndex.ToArray() : null; } }
         private readonly TryGetEntity _tryGetEntity;
+        private readonly TryGetTypedEntity _tryGetTypedEntity;
         private readonly Func<string, IPersist> _newValueType;
         private readonly Action<IModel, int, int, string> _addError;
         private ByteBuffer _byteBuffer;
         private IDictionary<int, IPersistEntity> _localCache;
+        private IDictionary<int, short> _referenceTypes;
 
-        internal Scanner(TryGetEntity tryGetEntity, Func<string, IPersist> newValueType, Action<IModel, int, int, string> addError, byte[] data)
+        internal Scanner(TryGetEntity tryGetEntity, TryGetTypedEntity tryGetTypedEntity, Func<string, IPersist> newValueType, Action<IModel, int, int, string> addError, byte[] data)
         {
             _tryGetEntity = tryGetEntity;
+            _tryGetTypedEntity = tryGetTypedEntity;
             _newValueType = newValueType;
             _addError = addError;
             _byteBuffer = new ByteBuffer(data);
@@ -40,6 +44,11 @@ namespace Xbim.IO.SQLite
         }
 
         public void FillEntity(IPersistEntity entity, int length, IDictionary<int, IPersistEntity> localCache)
+        {
+            FillEntity(entity, length, localCache, null);
+        }
+
+        internal void FillEntity(IPersistEntity entity, int length, IDictionary<int, IPersistEntity> localCache, IDictionary<int, short> referenceTypes)
         {
             _localCache = localCache;
 
@@ -57,8 +66,15 @@ namespace Xbim.IO.SQLite
             code = '\n'; // to initialize yyline, yycol and lineStart
             GetCode();
 
-            //run the scanner
-            yylex();
+            _referenceTypes = referenceTypes;
+            try
+            {
+                yylex();
+            }
+            finally
+            {
+                _referenceTypes = null;
+            }
         }
 
         private int yylabel
@@ -159,7 +175,10 @@ namespace Xbim.IO.SQLite
                 }
 
                 //get existing from model cache, or create new one
-                if (!_tryGetEntity(label, out entity)) //if the entity could not be found it is a serious bug in the file
+                var found = _referenceTypes != null && _referenceTypes.TryGetValue(label, out var typeId)
+                    ? _tryGetTypedEntity(label, typeId, out entity)
+                    : _tryGetEntity(label, out entity);
+                if (!found) //if the entity could not be found it is a serious bug in the file
                 {
                     var expressType = ((IPersistEntity)CurrentInstance.Entity).ExpressType;
                     var msg = $"Entity #{label} doesn't exist in the file but is referenced";
