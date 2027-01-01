@@ -45,7 +45,8 @@ namespace Xbim.Ifc2x3.PresentationDefinitionResource
                     else if (param.UnderlyingSystemType == typeof(string))
                     {
                         double ret;
-                        if (double.TryParse((string)param.Value, out ret))
+                        if (double.TryParse((string)param.Value, System.Globalization.NumberStyles.Float,
+                            System.Globalization.CultureInfo.InvariantCulture, out ret))
                             yield return new Xbim.Ifc4.MeasureResource.IfcReal(ret);
                     }
                 }
